@@ -1,0 +1,352 @@
+const $ = (id) => document.getElementById(id);
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday"];
+const FIELDS = ["sender", "colour", "glossary", "samples", "language", "code"];
+const KIT = "btd-kit", PROFILE = "btd-profile";
+const MAX_FALLBACK = 1024 ** 3;
+
+let kit = null, file = null, busy = false, current = null, audioUrl = null, limits = null;
+
+// Small DOM helper. Text always goes in as text, never as HTML.
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids.filter((k) => k !== null && k !== undefined));
+  return node;
+}
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
+  drop(key) { try { localStorage.removeItem(key); } catch { /* private browsing */ } },
+};
+const clock = (s) => {
+  const t = Math.floor(s), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60);
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(t % 60).padStart(2, "0");
+};
+function say(text) { $("status").textContent = text || ""; $("status").hidden = !text; }
+function fail(text) { $("error").textContent = text || ""; $("error").hidden = !text; }
+
+// --- settings ---
+const saved = store.get(PROFILE) || {};
+for (const id of FIELDS) if (saved[id]) $(id).value = saved[id];
+const profile = () => Object.fromEntries(FIELDS.map((id) => [id, $(id).value]));
+$("voice").addEventListener("change", () => { store.set(PROFILE, profile()); showLimits(); });
+
+function showLimits() {
+  if (!limits) return;
+  $("limits").textContent = $("code").value.trim()
+    ? `With an access code: recordings up to ${limits.pilot_minutes} minutes, and the full week.`
+    : `Free: recordings up to ${limits.public_minutes} minutes, with the recap and Monday’s email. An access code unlocks full services and the whole week.`;
+}
+fetch("/config.json").then((r) => r.json()).then((c) => {
+  limits = c;
+  if (c.contact) { $("contact").href = c.contact; $("offer").hidden = false; }
+  if (c.showcase) { document.body.classList.add("showcase"); $("showcase").hidden = false; $("how").textContent = "Send us a sermon or talk."; return; }
+  showLimits();
+  if (!c.ready) fail("Writing isn’t switched on yet. You can still look at the finished example.");
+  pick(file);
+}).catch(() => fail("We couldn’t reach the server. Check your connection and reload."));
+
+// --- choosing a file ---
+function pick(chosen) {
+  file = chosen || null;
+  $("fileName").textContent = file ? file.name : "Choose a recording";
+  $("fileHint").textContent = file ? "Choose a different file" : "Audio or video. You can also drop it here.";
+  $("go").disabled = !file || busy || !limits?.ready;
+}
+$("file").addEventListener("change", (e) => { if (e.target.files[0]) { fail(""); pick(e.target.files[0]); } });
+for (const type of ["dragenter", "dragover"]) $("drop").addEventListener(type, (e) => { e.preventDefault(); $("drop").classList.add("over"); });
+for (const type of ["dragleave", "drop"]) $("drop").addEventListener(type, () => $("drop").classList.remove("over"));
+$("drop").addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) { fail(""); pick(e.dataTransfer.files[0]); } });
+
+// Pull a small mono track out of the file here, so a long video never has to be uploaded.
+async function shrink(source, maxMinutes) {
+  let m;
+  try {
+    m = await import("/static/vendor/mediabunny.min.mjs");
+    const input = new m.Input({ formats: m.ALL_FORMATS, source: new m.BlobSource(source) });
+    const seconds = await input.computeDuration();
+    if (seconds > maxMinutes * 60 + 1) return { tooLong: true };
+    const output = new m.Output({ format: new m.OggOutputFormat(), target: new m.BufferTarget() });
+    const job = await m.Conversion.init({
+      input, output, showWarnings: false,
+      video: { discard: true },
+      audio: (_, n) => n > 1 ? { discard: true } : { codec: "opus", numberOfChannels: 1, sampleRate: 48000, bitrate: 32000 },
+    });
+    if (!job.isValid) throw new Error("not convertible here");
+    job.onProgress = (p) => say(`Preparing the audio on your device: ${Math.round(p * 100)}%`);
+    await job.execute();
+    return { blob: new File([output.target.buffer], "audio.ogg", { type: "audio/ogg" }) };
+  } catch (error) {
+    console.info("Using the original file:", error?.message);
+    return { blob: source };
+  }
+}
+
+// --- writing ---
+const STEPS = {
+  listen: (e) => e.total > 1 ? `Listening to the recording: ${e.done} of ${e.total} parts` : "Listening to the recording",
+  plan: () => "Finding the main ideas and planning the week",
+};
+function handle(event) {
+  if (event.type === "step") say(STEPS[event.step](event));
+  if (event.type === "transcript") Object.assign(kit, { paragraphs: event.paragraphs, fixes: event.fixes });
+  if (event.type === "brief") {
+    kit.brief = event.brief;
+    kit.expected = kit.pilot ? DAYS : DAYS.slice(0, 2);
+    say("Writing and checking each email");
+  }
+  if (event.type === "piece") {
+    kit.pieces[event.piece.id] = event.piece;
+    if (!current && event.piece.kind === "email") open(event.piece.id);
+  }
+  if (event.type === "piece_failed") kit.failed[event.id] = event.message;
+  if (event.type === "done") kit.done = true;
+  if (event.type === "error") throw new Error(event.message);
+  paint();
+}
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!file || busy) return;
+  busy = true;
+  fail("");
+  const options = profile(), pilot = Boolean(options.code.trim());
+  store.set(PROFILE, options);
+  current = null;
+  kit = { pieces: {}, failed: {}, approved: {}, expected: [], pilot, sender: options.sender, colour: options.colour };
+  $("form").hidden = true;
+  say("Preparing the audio on your device");
+  paint();
+  try {
+    const { blob, tooLong } = await shrink(file, pilot ? limits.pilot_minutes : limits.public_minutes);
+    if (tooLong) throw new Error(pilot
+      ? `This recording is longer than ${limits.pilot_minutes} minutes.`
+      : `The free demo takes recordings up to ${limits.public_minutes} minutes. Try a shorter clip, or add an access code.`);
+    if (blob.size > MAX_FALLBACK) throw new Error("This file is too large for this browser to prepare. Export the audio as MP3 and try that.");
+    say("Uploading");
+    const { Client, handle_file } = await import("/static/vendor/gradio-client.min.js");
+    const client = await Client.connect(location.origin, { events: ["data", "status"] });
+    const job = client.submit("/make_kit", { file: handle_file(blob), options });
+    let finished = false;
+    for await (const message of job) {
+      if (message.type === "data") {
+        const event = JSON.parse(message.data[0]);
+        handle(event);
+        if (event.type === "done") finished = true;
+      }
+      if (message.type === "status" && message.stage === "error") throw new Error("The connection to the server was lost. Please try again.");
+      if (message.type === "status" && message.stage === "pending" && message.position > 0 && !kit.paragraphs) say(`Waiting for a free place. ${message.position} ahead of you.`);
+      if (finished) break;
+    }
+    if (!finished) throw new Error("The connection to the server was lost. Please try again.");
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(file);
+    $("player").src = audioUrl;
+    const missing = Object.keys(kit.failed).length;
+    say(missing ? `Your week is ready, except for ${missing} that didn’t finish.` : "Your week is ready. Read each email before you use it.");
+    if (!store.set(KIT, kit)) fail("This browser couldn’t save your week, so download anything you want to keep before you leave.");
+  } catch (error) {
+    say("");
+    fail(error.message || "Something went wrong. Please try again.");
+    if (!Object.keys(kit.pieces).length) { kit = null; $("form").hidden = false; }
+  } finally {
+    busy = false;
+    pick(file);
+    paint();
+    if (current) open(current);
+  }
+});
+
+// --- showing the week ---
+function paint() {
+  const has = Boolean(kit && Object.keys(kit.pieces).length);
+  document.body.classList.toggle("compact", has);
+  $("intro").hidden = Boolean(kit);
+  $("result").hidden = !has;
+  $("again").hidden = !kit || busy;
+  for (const pane of $("window").children) {
+    const id = pane.dataset.id, piece = kit?.pieces[id], failed = kit?.failed[id];
+    const waiting = busy && !piece && !failed && (kit?.expected.includes(id));
+    pane.classList.toggle("lit", Boolean(piece));
+    pane.classList.toggle("working", Boolean(waiting));
+    pane.classList.toggle("failed", Boolean(failed));
+    pane.disabled = !piece;
+    pane.setAttribute("aria-current", String(current === id));
+    pane.querySelector("small").textContent = failed ? "Missed" : kit?.approved[id] ? "Approved" : piece ? "Ready" : waiting ? "Writing" : "";
+  }
+  for (const tab of document.querySelectorAll(".tabs button")) {
+    const id = tab.dataset.tab;
+    tab.setAttribute("aria-current", String(current === id));
+    tab.disabled = id === "social" ? !kit?.pieces.social : id === "quotes" ? !kit?.brief : !kit?.paragraphs;
+  }
+}
+function open(id) {
+  current = id;
+  const view = $("view");
+  view.replaceChildren(id === "social" ? socialView() : id === "quotes" ? quotesView() : id === "transcript" ? transcriptView() : mailView(kit.pieces[id]));
+  $("player").hidden = !(audioUrl && (id === "quotes" || id === "transcript"));
+  paint();
+}
+$("window").addEventListener("click", (e) => { const p = e.target.closest(".pane"); if (p && !p.disabled) { open(p.dataset.id); $("view").focus({ preventScroll: true }); } });
+document.querySelector(".tabs").addEventListener("click", (e) => { if (e.target.dataset.tab) open(e.target.dataset.tab); });
+
+function checks(piece) {
+  const items = piece.problems.map((p) => el("li", {}, el("strong", { textContent: `“${p.excerpt}” ` }), p.why));
+  if (piece.removed_quotes) items.push(el("li", { textContent: `We removed ${piece.removed_quotes === 1 ? "a quote" : piece.removed_quotes + " quotes"} that didn’t match the recording.` }));
+  return items.length ? el("div", { className: "check" }, el("h3", { textContent: "Check before you send" }), el("ul", {}, ...items)) : null;
+}
+function references(piece) {
+  if (!piece.references?.length) return null;
+  return el("div", { className: "refs" }, el("h3", { textContent: "Bible references to confirm" }), el("ul", {}, ...piece.references.map((r) => el("li", { textContent: r }))));
+}
+async function copy(button, text, html) {
+  const label = button.dataset.label ||= button.textContent;
+  try {
+    if (html && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
+    } else await navigator.clipboard.writeText(text);
+    button.textContent = "Copied";
+  } catch { button.textContent = "Couldn’t copy. Use download."; }
+  setTimeout(() => { button.textContent = label; }, 2200);
+}
+function button(text, onclick, className = "plain") { return el("button", { type: "button", className, textContent: text, onclick }); }
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/html" }));
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function mailView(piece) {
+  const frame = el("iframe", { title: `${piece.label} email preview`, srcdoc: piece.html });
+  // Same-origin without scripts: lets us measure the height, runs nothing.
+  frame.setAttribute("sandbox", "allow-same-origin");
+  const fit = () => { const body = frame.contentDocument?.body; if (body) frame.style.height = body.scrollHeight + 4 + "px"; };
+  frame.onload = () => { fit(); new ResizeObserver(fit).observe(frame.contentDocument.body); };
+  const approved = kit.approved[piece.id];
+  return el("div", { className: "mail" },
+    el("div", {},
+      el("p", { className: "subject" }, el("b", { textContent: piece.email.subject }), el("span", { textContent: piece.email.preheader })),
+      frame),
+    el("aside", { className: "side" },
+      checks(piece),
+      references(piece),
+      el("div", { className: "buttons" },
+        button(approved ? "Approved. Undo" : "Approve", () => approve(piece), approved ? "plain" : "primary"),
+        button("Edit", () => $("view").replaceChildren(editView(piece))),
+        button("Copy designed email", (e) => copy(e.currentTarget, piece.plain, piece.html)),
+        button("Copy plain text", (e) => copy(e.currentTarget, `${piece.email.subject}\n\n${piece.plain}`)),
+        button("Download HTML", () => download(`${piece.id}.html`, piece.html))),
+      el("p", { className: "fine", textContent: "Approved emails teach the next week your voice. They are kept only in this browser." })));
+}
+function approve(piece) {
+  if (kit.approved[piece.id]) delete kit.approved[piece.id];
+  else {
+    kit.approved[piece.id] = true;
+    if (!kit.example) {
+      // Newest first, and never past what the server accepts.
+      const rest = $("samples").value.split("\n\n---\n\n").filter((s) => s.trim() && s !== piece.plain);
+      $("samples").value = [piece.plain, ...rest].join("\n\n---\n\n").slice(0, 20000);
+      store.set(PROFILE, profile());
+    }
+  }
+  keep();
+  open(piece.id);
+}
+const keep = () => { if (!kit.example) store.set(KIT, kit); };
+
+function editView(piece) {
+  const names = { paragraph: "Paragraph", quote: "Quote", scripture: "Scripture", action: "Something to do" };
+  const field = (label, value, rows) => {
+    const input = rows ? el("textarea", { rows, value }) : el("input", { value });
+    return [el("label", {}, label, input), input];
+  };
+  const [subjectL, subject] = field("Subject", piece.email.subject);
+  const [preL, preheader] = field("Preview line", piece.email.preheader);
+  const [headL, headline] = field("Headline", piece.email.headline);
+  const rows = piece.email.blocks.map((block) => {
+    const [textL, text] = field("Text", block.text, Math.max(2, Math.ceil(block.text.length / 80)));
+    const [refL, reference] = field("Reference", block.reference);
+    const set = el("fieldset", {}, el("legend", { textContent: names[block.type] }), textL, block.type === "scripture" ? refL : null);
+    set.append(button("Remove", () => set.remove(), "link"));
+    return { set, read: () => ({ type: block.type, text: text.value.trim(), reference: reference.value.trim() }) };
+  });
+  const form = el("form", { className: "edit" }, subjectL, preL, headL, ...rows.map((r) => r.set),
+    el("div", { className: "actions" }, el("button", { type: "submit", className: "primary", textContent: "Save changes" }), button("Cancel", () => open(piece.id), "link")));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const email = {
+      subject: subject.value.trim(), preheader: preheader.value.trim(), headline: headline.value.trim(),
+      blocks: rows.filter((r) => r.set.isConnected).map((r) => r.read()).filter((b) => b.text || b.reference),
+    };
+    try {
+      const response = await fetch("/render", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, sender: kit.sender, colour: kit.colour }) });
+      if (!response.ok) throw new Error();
+      const all = JSON.stringify(email);
+      Object.assign(piece, await response.json(), { email, removed_quotes: 0 });
+      piece.problems = piece.problems.filter((p) => all.includes(JSON.stringify(p.excerpt).slice(1, -1)));
+      piece.references = piece.references.filter((r) => all.includes(r));
+      delete kit.approved[piece.id];
+      fail("");
+      keep();
+      open(piece.id);
+    } catch { fail("Your changes weren’t saved. Check your connection and try again."); }
+  };
+  return form;
+}
+
+function socialView() {
+  const piece = kit.pieces.social;
+  return el("div", {}, checks(piece), ...piece.posts.map((post) =>
+    el("article", { className: "post" }, el("h3", { textContent: post.name }), el("p", { textContent: post.text }), button("Copy", (e) => copy(e.currentTarget, post.text)))));
+}
+let stopAt = null;
+function play(start, end) {
+  const player = $("player");
+  player.currentTime = Math.max(0, start - 0.2);
+  stopAt = end ? end + 0.3 : null;
+  player.play().catch(() => fail("This browser can’t play the recording, but the times are still correct."));
+}
+$("player").addEventListener("timeupdate", () => { if (stopAt && $("player").currentTime >= stopAt) { $("player").pause(); stopAt = null; } });
+
+function quotesView() {
+  if (!kit.brief.quotes.length) return el("p", { textContent: "No short quotes stood out in this recording." });
+  return el("div", {}, ...kit.brief.quotes.map((q) => el("article", { className: "quote" },
+    el("blockquote", { textContent: `“${q.text}”` }),
+    el("div", { className: "fine", textContent: `${clock(q.start)} to ${clock(q.end)}. ${q.why}` }),
+    el("div", { className: "row" }, audioUrl ? button("Play", () => play(q.start, q.end)) : null, button("Copy", (e) => copy(e.currentTarget, q.text))))));
+}
+function transcriptView() {
+  const fixes = kit.fixes?.length ? el("p", { className: "fine", textContent: "Spelling corrected from your list: " + kit.fixes.map((f) => `${f.from} to ${f.to}`).join(", ") + "." }) : null;
+  return el("div", {}, fixes, ...kit.paragraphs.map((p) => el("div", { className: "para" },
+    el("button", { type: "button", className: "time", textContent: clock(p.t), disabled: !audioUrl, onclick: () => play(p.t) }), el("p", { textContent: p.text }))));
+}
+
+// --- example, new week, and picking up where you left off ---
+$("showExample").addEventListener("click", () => $("example").click());
+$("example").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/static/example.json");
+    if (!response.ok) throw new Error();
+    kit = await response.json();
+    $("form").hidden = true;
+    fail("");
+    say("An example from a made-up message, so you can see what a finished week looks like.");
+    open("sunday");
+  } catch { fail("The example didn’t load. Please try again."); }
+});
+$("again").addEventListener("click", () => {
+  if (!kit.example && !confirm("Start a new week? This one will be removed from this browser.")) return;
+  if (!kit.example) store.drop(KIT);
+  kit = null; current = null;
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; $("player").removeAttribute("src"); }
+  $("form").hidden = false;
+  say(""); fail(""); paint();
+  window.scrollTo(0, 0);
+});
+addEventListener("beforeunload", (e) => { if (busy) e.preventDefault(); });
+const earlier = store.get(KIT);
+if (earlier?.pieces && Object.keys(earlier.pieces).length) {
+  kit = earlier;
+  $("form").hidden = true;
+  say("Here is the last week you made.");
+  open(DAYS.find((d) => kit.pieces[d]) || "transcript");
+} else paint();

@@ -1,0 +1,1 @@
+Here is your draft, followed by problems found in it. Return the full corrected draft. Fix each problem using only what the transcript supports, and cut the passage if it cannot be supported. Leave everything else as it was.

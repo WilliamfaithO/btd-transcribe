@@ -1,0 +1,41 @@
+name: Test and deploy Space
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: demo-space } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python -m pytest -q
+  # Runs only when started by hand from the Actions tab, so a push never changes the live Space.
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SPACE: ${{ vars.HF_SPACE }}
+      ZEROGPU: ${{ vars.ZEROGPU }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install huggingface_hub
+      - run: |
+          cp -r prompts demo-space/prompts
+          rm -rf demo-space/tests demo-space/tools
+          if [ "$ZEROGPU" = "true" ]; then cat demo-space/requirements-zerogpu.txt >> demo-space/requirements.txt; fi
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          HfApi().upload_folder(repo_id=os.environ["SPACE"], repo_type="space", folder_path="demo-space",
+                                delete_patterns=["*"], commit_message="Deploy " + os.environ["GITHUB_SHA"][:7])
+          PY

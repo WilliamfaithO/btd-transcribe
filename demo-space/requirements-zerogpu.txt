@@ -1,0 +1,4 @@
+# Added to requirements.txt when PUBLIC_SPEECH=zerogpu. "spaces" is supplied by Hugging Face.
+torch
+torchaudio
+transformers[audio,torch]==5.27.0

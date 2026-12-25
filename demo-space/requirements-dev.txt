@@ -1,0 +1,5 @@
+-r requirements.txt
+gradio==6.34.0
+pytest
+ruff
+playwright

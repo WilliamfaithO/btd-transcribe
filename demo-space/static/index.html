@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTD Transcribe: a week of emails from one message</title>
+<meta name="description" content="Upload a sermon or talk and get a recap, five weekday emails, social posts and the best quotes, ready to review.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 30V16a12 12 0 0 1 24 0v14z' fill='%232f55a4' stroke='%2317233b' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preload" href="/static/fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="/">BTD Transcribe</a>
+  <button type="button" class="link" id="again" hidden>Start a new week</button>
+</header>
+<main id="main">
+  <section class="intro" id="intro">
+    <h1>Sunday’s message, all week long</h1>
+    <p><span id="how">Upload a sermon or talk.</span> You get a recap, an email for each weekday, social posts and the best quotes, written from what was actually said.</p>
+    <div class="actions" id="showcase" hidden>
+      <button type="button" class="primary" id="showExample">See a finished week</button>
+    </div>
+  </section>
+
+  <div class="window" id="window" role="group" aria-label="The week">
+    <button type="button" class="pane" data-id="sunday"><span>Sun</span><small></small></button>
+    <button type="button" class="pane" data-id="monday"><span>Mon</span><small></small></button>
+    <button type="button" class="pane" data-id="tuesday"><span>Tue</span><small></small></button>
+    <button type="button" class="pane" data-id="wednesday"><span>Wed</span><small></small></button>
+    <button type="button" class="pane" data-id="thursday"><span>Thu</span><small></small></button>
+    <button type="button" class="pane" data-id="friday"><span>Fri</span><small></small></button>
+  </div>
+
+  <p class="status" id="status" role="status" aria-live="polite" hidden></p>
+  <p class="error" id="error" role="alert" hidden></p>
+
+  <form id="form" novalidate>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.mov,.mkv,.webm">
+      <strong id="fileName">Choose a recording</strong>
+      <span id="fileHint">Audio or video. You can also drop it here.</span>
+    </label>
+    <div class="actions">
+      <button type="submit" class="primary" id="go" disabled>Write my week</button>
+      <button type="button" class="link" id="example">See a finished example</button>
+    </div>
+    <p class="fine" id="limits"></p>
+
+    <details id="voice">
+      <summary>Make it sound like you</summary>
+      <div class="fields">
+        <label>Church or speaker name<input id="sender" maxlength="80" autocomplete="organization"></label>
+        <label class="colour">Email colour<input type="color" id="colour" value="#1f4e79"></label>
+        <label class="wide">Names and terms to spell correctly
+          <textarea id="glossary" rows="4" placeholder="One per line, such as Pastor Okonkwo"></textarea></label>
+        <label class="wide">Past emails or posts in your voice
+          <textarea id="samples" rows="7" maxlength="20000" placeholder="Paste two or three you were happy with"></textarea></label>
+        <label>Language of the recording
+          <select id="language">
+            <option value="">Detect automatically</option><option value="en">English</option><option value="es">Spanish</option>
+            <option value="fr">French</option><option value="pt">Portuguese</option><option value="de">German</option>
+            <option value="ko">Korean</option><option value="sw">Swahili</option><option value="yo">Yoruba</option>
+          </select></label>
+        <label>Access code<input id="code" type="password" autocomplete="off" maxlength="200"></label>
+      </div>
+      <p class="fine">These settings stay in this browser. They are sent only when you write a week.</p>
+    </details>
+    <details>
+      <summary>Is your message on YouTube?</summary>
+      <p>In YouTube Studio, open Content, find your video, open its menu and choose Download. Then add that file above. Pasting a link is planned.</p>
+    </details>
+  </form>
+
+  <section id="result" hidden>
+    <nav class="tabs" aria-label="Also from this message">
+      <button type="button" data-tab="social">Social posts</button>
+      <button type="button" data-tab="quotes">Quotes and clips</button>
+      <button type="button" data-tab="transcript">Transcript</button>
+    </nav>
+    <audio id="player" controls preload="metadata" hidden></audio>
+    <div id="view" tabindex="-1"></div>
+  </section>
+  <p class="offer" id="offer" hidden>Want this for your church? <a id="contact" target="_blank" rel="noopener">Ask for a sample week</a></p>
+</main>
+<footer>
+  <p>From BarTime Debrief. Recordings are deleted from our server once your week is written. Text is processed by our AI providers. Always read an email before you send it.</p>
+</footer>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

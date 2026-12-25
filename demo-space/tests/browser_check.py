@@ -1,0 +1,173 @@
+"""Drives the real page in Edge against fake AI services. Run: python tests/browser_check.py <screenshot folder>"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+os.environ.update(AI_GATEWAY_API_KEY="x", OPENROUTER_API_KEY="x", ACCESS_CODES="grace-test-code", DATA_DIR=tempfile.mkdtemp())
+
+import imageio_ffmpeg
+from fakes import FakeGateway, email, fake_speech
+from playwright.sync_api import sync_playwright
+
+import app as site
+
+shots = Path(sys.argv[1])
+shots.mkdir(parents=True, exist_ok=True)
+seen = {}
+
+
+def writer(messages):
+    time.sleep(0.4)
+    task = messages[-1]["content"]
+    if "Write the Tuesday email" in task or "<problems>" in task:
+        return email(blocks=[{"type": "paragraph", "text": "He said \u201cthis was never said at all\u201d.", "reference": ""}])
+    day = re.search(r"Write the (\w+) (?:recap )?email", task).group(1)
+    return email(headline=f"Headline for {day}")
+
+
+def speech(path, *rest):
+    seen["bytes"] = path.stat().st_size
+    time.sleep(0.5)
+    return fake_speech(path, *rest)
+
+
+real_run = site.maker.run
+
+
+def run(req):
+    seen["upload"] = (req.source.suffix, req.source.stat().st_size, req.source.read_bytes()[:4])
+    yield from real_run(req)
+
+
+site.maker.run = run
+site.maker.llm, site.maker.speech_call = FakeGateway(email=writer), speech
+threading.Thread(target=lambda: site.app.launch(server_port=7871, prevent_thread_lock=True, ssr_mode=False, quiet=True), daemon=True).start()
+time.sleep(6)
+
+work = Path(tempfile.mkdtemp())
+
+
+def media(name, seconds):
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", f"testsrc=s=640x360:d={seconds}", "-f", "lavfi", "-i", f"sine=300:d={seconds}",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(work / name)], check=True, capture_output=True)
+    return str(work / name)
+
+
+clip, long_clip = media("service.mp4", 40), media("long.mp4", 660)
+junk = work / "notes.mp3"
+junk.write_text("not audio at all")
+results = []
+
+
+def check(name, ok):
+    results.append(ok)
+    print("PASS" if ok else "FAIL", name, flush=True)
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel="msedge")
+    page = browser.new_page(viewport={"width": 1280, "height": 900})
+    page.set_default_timeout(8000)
+    errors, uploads = [], []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: uploads.append(r.post_data_buffer) if "/upload" in r.url else None)
+    outside = []
+    page.on("request", lambda r: outside.append(r.url) if r.url.startswith("http") and "localhost:7871" not in r.url else None)
+    page.goto("http://localhost:7871/")
+    page.wait_for_function("document.querySelector('#limits').textContent.length > 5")
+    page.screenshot(path=shots / "1-home.png", full_page=True)
+
+    page.click("#example")
+    page.wait_for_selector("iframe")
+    page.wait_for_timeout(1200)
+    page.screenshot(path=shots / "2-example.png", full_page=True)
+    page.click("[data-tab=quotes]")
+    page.screenshot(path=shots / "3-quotes.png", full_page=True)
+    page.click("#again")
+    check("example closes back to the form", page.is_visible("#form"))
+
+    page.set_input_files("#file", long_clip)
+    page.click("#go")
+    page.wait_for_selector("#error:not([hidden])", timeout=30000)
+    check("long clip refused before upload", "up to 10 minutes" in page.inner_text("#error") and not uploads)
+
+    page.set_input_files("#file", str(junk))
+    page.click("#go")
+    page.wait_for_selector("#form:not([hidden])", timeout=30000)
+    page.wait_for_function("document.querySelector('#error').textContent.length > 5")
+    check("unreadable file explained", "couldn’t read" in page.inner_text("#error").replace("'", "’"))
+
+    page.click("#voice summary")
+    page.fill("#sender", "Grace Chapel")
+    page.fill("#code", "wrong")
+    page.set_input_files("#file", clip)
+    page.click("#go")
+    page.wait_for_function("document.querySelector('#error').textContent.includes('access code')", timeout=30000)
+    check("wrong access code explained", page.is_visible("#form"))
+
+    page.fill("#code", "grace-test-code")
+    page.fill("#glossary", "Okonkwo")
+    page.click("#go")
+    page.wait_for_selector(".pane.working", timeout=30000)
+    page.wait_for_timeout(500)
+    page.screenshot(path=shots / "4-writing.png", full_page=True)
+    page.wait_for_function("document.querySelector('#status').textContent.includes('ready')", timeout=60000)
+    check("all six days lit", page.locator(".pane.lit").count() == 6)
+    # The browser client uploads the prepared file, which must be far smaller than the video.
+    suffix, size, magic = seen["upload"]
+    check(f"only small audio is uploaded ({size} of {Path(clip).stat().st_size} bytes)", suffix == ".ogg" and magic == b"OggS" and size < 250_000)
+
+    def each_day():
+        got = {}
+        for day in ("sunday", "monday", "wednesday", "thursday", "friday"):
+            page.click(f"[data-id={day}]")
+            page.wait_for_timeout(250)
+            got[day] = page.frame_locator("iframe").locator("body").inner_text()
+        return all(f"Headline for {d.title()}" in text for d, text in got.items())
+
+    check("every day shows its own email", each_day())
+    page.click("[data-id=tuesday]")
+    check("problem is shown", "this was never said at all" in page.inner_text(".check"))
+    page.screenshot(path=shots / "5-problem.png", full_page=True)
+    page.click(".side >> text=Edit")
+    page.fill(".edit textarea", "A fixed <b>paragraph</b>.")
+    page.click("text=Save changes")
+    page.wait_for_selector("iframe")
+    page.wait_for_timeout(300)
+    body = page.frame_locator("iframe").locator("body").inner_text()
+    check("edit is saved, escaped, and clears the problem", "A fixed <b>paragraph</b>." in body and page.locator(".check").count() == 0)
+    page.click(".side .buttons button >> nth=0")
+    check("approved mail becomes a voice sample", "A fixed" in page.input_value("#samples"))
+    page.click("[data-tab=transcript]")
+    page.click(".time >> nth=0")
+    page.wait_for_timeout(400)
+    check("transcript plays from the recording", page.evaluate("!document.querySelector('#player').paused"))
+    page.reload()
+    page.wait_for_selector("iframe")
+    check("week survives a reload", page.locator(".pane.lit").count() == 6 and "Approved" in page.inner_text("[data-id=tuesday]"))
+    check("every day is still right after a reload", each_day())
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(500)
+    page.screenshot(path=shots / "6-phone.png", full_page=True)
+    check("email preview is not cut off after resizing", page.evaluate("(f => f.clientHeight >= f.contentDocument.body.scrollHeight)(document.querySelector('iframe'))"))
+    check("no sideways scroll on a phone", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+    check(f"no browser errors {errors[:3]}", not errors)
+    check(f"nothing loaded from other sites {sorted(set(outside))[:3]}", not outside)
+    browser.close()
+
+from gradio.utils import get_upload_folder
+
+left = [f for f in Path(get_upload_folder()).rglob("*.ogg") if time.time() - f.stat().st_mtime < 300]
+check("recording deleted from the server", not left)
+sys.stdout.flush()
+os._exit(0 if all(results) else 1)
