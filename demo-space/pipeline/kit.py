@@ -146,10 +146,13 @@ def remove_bad_quotes(draft: dict, transcript: Transcript) -> int:
     return removed
 
 
+KEEP_SECONDS = 36 * 3600
+
+
 class KitMaker:
     def __init__(self, settings: Settings, gateway: Gateway, speech_call: Callable, local=None):
         self.s, self.llm, self.speech_call, self.local = settings, gateway, speech_call, local
-        # Finished plans stay in memory for an hour so single pieces can be written again.
+        # Plans stay in memory past a day, because a visitor's free GPU time takes a day to come back.
         self._plans: dict[str, dict] = {}
         self._plans_lock = threading.Lock()
 
@@ -300,7 +303,7 @@ class KitMaker:
     def _remember(self, **plan) -> str:
         ticket = secrets.token_urlsafe(24)
         with self._plans_lock:
-            old = time.time() - 3600
+            old = time.time() - KEEP_SECONDS
             self._plans = {k: p for k, p in self._plans.items() if p["at"] > old}
             while len(self._plans) >= 100:
                 self._plans.pop(next(iter(self._plans)))
@@ -311,15 +314,17 @@ class KitMaker:
         """Write some pieces of an earlier week again, from the same plan."""
         with self._plans_lock:
             plan = self._plans.get(ticket)
-            if not plan or plan["at"] < time.time() - 3600:
-                raise UserError("This week can only be rewritten within an hour of making it.")
+            if not plan or plan["at"] < time.time() - KEEP_SECONDS:
+                raise UserError("The server no longer has this week. Add the recording again to write more of it.")
             ids = [i for i in dict.fromkeys(ids) if i in plan["allowed"]]
             if not ids or plan["left"] < len(ids):
                 raise UserError("You've used all the rewrites for this week. You can still edit by hand.")
             plan["left"] -= len(ids)
 
         def work(emit: Callable, stop: threading.Event) -> None:
-            self._write_all(ids, plan, Meter(), emit, stop)
+            failed = self._write_all(ids, plan, Meter(), emit, stop)
+            with self._plans_lock:
+                plan["left"] += failed  # Only finished rewrites count.
             emit({"type": "done"})
 
         return self._stream(work)

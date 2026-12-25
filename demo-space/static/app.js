@@ -146,6 +146,32 @@ async function writeAgain(piece) {
   open(piece.id);
 }
 
+const spent = (message) => /GPU time/.test(message);
+async function finish(client, ids) {
+  say(ids.length > 1 ? `Writing the last ${ids.length}` : "Writing the last one");
+  for (const id of ids) delete kit.failed[id];
+  kit.expected = ids;
+  paint();
+  try { await follow(client.submit("/write_again", [kit.ticket, ids])); }
+  catch (error) { for (const id of ids) if (!kit.pieces[id]) kit.failed[id] ||= error.message || "Didn’t finish"; }
+}
+function report() {
+  const failed = Object.values(kit.failed), out = failed.find(spent);
+  say(!failed.length ? "Your week is ready. Read each email before you use it."
+    : out ? "Your week is saved, but not finished." : `Your week is ready, except for ${failed.length} that didn’t finish.`);
+  fail(out ? `${out} Then press Finish my week.` : failed[0] && !Object.keys(kit.pieces).length ? failed[0] : "");
+  if (!store.set(KIT, kit)) fail("This browser couldn’t save your week, so download anything you want to keep before you leave.");
+}
+$("finish").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  fail("");
+  try { await finish(await connect(), Object.keys(kit.failed)); report(); }
+  catch { fail("We couldn’t reach the server. Check your connection and try again."); }
+  busy = false;
+  open(current || DAYS.find((d) => kit.pieces[d]) || "transcript");
+});
+
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!file || busy) return;
@@ -170,21 +196,13 @@ $("form").addEventListener("submit", async (e) => {
     const client = await connect();
     const job = client.submit("/make_kit", { file: handle_file(blob), options });
     await follow(job);
-    const late = Object.keys(kit.failed);
-    if (late.length) {
-      say(late.length > 1 ? `Finishing the last ${late.length}` : "Finishing the last one");
-      kit.failed = {};
-      kit.expected = late;
-      paint();
-      try { await follow(client.submit("/write_again", [kit.ticket, late])); }
-      catch { for (const id of late) if (!kit.pieces[id]) kit.failed[id] = "Didn’t finish"; }
-    }
+    const late = Object.keys(kit.failed).filter((id) => !spent(kit.failed[id]));
+    if (late.length) await finish(client, late);
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     audioUrl = URL.createObjectURL(file);
     $("player").src = audioUrl;
-    const missing = Object.keys(kit.failed).length;
-    say(missing ? `Your week is ready, except for ${missing} that didn’t finish.` : "Your week is ready. Read each email before you use it.");
-    if (!store.set(KIT, kit)) fail("This browser couldn’t save your week, so download anything you want to keep before you leave.");
+    report();
+    if (!current) current = "transcript";
   } catch (error) {
     say("");
     fail(error.message || "Something went wrong. Please try again.");
@@ -200,7 +218,8 @@ $("form").addEventListener("submit", async (e) => {
 // --- showing the week ---
 const mine = () => Boolean(kit && !kit.example);
 function paint() {
-  const has = Boolean(kit && Object.keys(kit.pieces).length);
+  const has = Boolean(kit && (Object.keys(kit.pieces).length || (mine() && kit.paragraphs)));
+  $("finish").hidden = busy || !mine() || !kit.ticket || !Object.keys(kit.failed).length;
   document.body.classList.toggle("busy", busy);
   $("intro").hidden = busy || mine();
   $("result").hidden = !has;
@@ -408,7 +427,7 @@ $("again").addEventListener("click", () => {
 });
 addEventListener("beforeunload", (e) => { if (busy) e.preventDefault(); });
 const earlier = store.get(KIT);
-if (earlier?.pieces?.recap && Object.keys(earlier.pieces).length) {
+if (earlier?.pieces?.recap || (earlier?.ticket && earlier.paragraphs)) {
   kit = earlier;
   say("Here is the last week you made.");
   open(DAYS.find((d) => kit.pieces[d]) || "transcript");

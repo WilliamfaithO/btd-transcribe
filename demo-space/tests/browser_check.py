@@ -28,6 +28,9 @@ seen = {}
 def writer(messages):
     time.sleep(0.4)
     task = messages[-1]["content"]
+    if "Write the Thursday email" in task and not seen.get("thursday"):
+        seen["thursday"] = True
+        raise UserError("Your free GPU time for today is used up.")
     if "Write the Friday email" in task and not seen.get("friday"):
         seen["friday"] = True
         raise UserError("busy")
@@ -78,7 +81,7 @@ def check(name, ok):
 
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="msedge")
-    page = browser.new_page(viewport={"width": 1280, "height": 900})
+    page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
     page.set_default_timeout(8000)
     errors, uploads = [], []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -126,7 +129,16 @@ with sync_playwright() as p:
     page.wait_for_selector(".pane.working", timeout=30000)
     page.wait_for_timeout(500)
     page.screenshot(path=shots / "4-writing.png", full_page=True)
-    page.wait_for_function("document.querySelector('#status').textContent.includes('ready')", timeout=60000)
+    page.wait_for_function("document.querySelector('#status').textContent.includes('not finished')", timeout=60000)
+    page.wait_for_selector("#finish")
+    check("used-up time is explained and not retried", "GPU time" in page.inner_text("#error") and "failed" in page.get_attribute("[data-id=thursday]", "class"))
+    later = page.context.new_page()
+    later.goto(page.url)
+    for tab, name in ((later, "after coming back"), (page, "on the same page")):
+        tab.click("#finish")
+        tab.wait_for_function("document.querySelector('#status').textContent.includes('week is ready')", timeout=20000)
+        check(f"an unfinished week can be finished {name}", tab.is_hidden("#finish") and "lit" in tab.get_attribute("[data-id=thursday]", "class"))
+    later.close()
     check("a failed day is written again by itself", seen.get("friday") and "finish" not in page.inner_text("#window"))
     check("all six days lit", page.locator(".pane.lit").count() == 6)
     # The browser client uploads the prepared file, which must be far smaller than the video.

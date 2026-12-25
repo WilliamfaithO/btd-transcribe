@@ -19,7 +19,7 @@ def gpu_problem(exc: Exception) -> UserError:
     text = str(exc).lower()
     if "quota" in text or "duration" in text:
         return UserError(
-            "Your free Hugging Face GPU time for today is used up. Sign in to Hugging Face for more time, or try again tomorrow."
+            "Your free GPU time for today is used up. If you're not signed in to Hugging Face, sign in for more. Otherwise, come back tomorrow."
         )
     log.error("gpu call failed: %s: %s", type(exc).__name__, str(exc)[:200])
     return UserError("The free GPU didn't finish the job. Please try again.")

@@ -60,7 +60,7 @@ def test_quota_message_is_helpful():
     def spent(chats, n):
         raise RuntimeError("You have exceeded your free GPU quota (60s requested vs. 12s left)")
 
-    with pytest.raises(UserError, match="Sign in to Hugging Face"):
+    with pytest.raises(UserError, match="come back tomorrow"):
         LocalWriter(spent, gather=0).json("m", ASK, "x", SCHEMA, Meter())
 
 
@@ -72,8 +72,27 @@ def test_rewrites_need_a_real_ticket_and_run_out(settings, tone):
     ticket = next(e["ticket"] for e in events if e["type"] == "brief")
     again = list(maker.again(ticket, ["monday", "friday"]))
     assert [e["piece"]["id"] for e in again if e["type"] == "piece"] == ["monday"]  # friday needs a code
-    with pytest.raises(UserError, match="within an hour"):
+    with pytest.raises(UserError, match="no longer has this week"):
         maker.again("made-up", ["monday"])
     with pytest.raises(UserError, match="used all"):
         for _ in range(30):
             list(maker.again(ticket, ["monday"]))
+
+
+def test_failed_rewrites_are_not_counted(settings, tone):
+    from fakes import FakeGateway, fake_speech
+
+    spent = {"on": False}
+
+    def writer(messages):
+        if spent["on"]:
+            raise UserError("used up")
+        return email()
+
+    maker = KitMaker(settings, FakeGateway(email=writer), fake_speech)
+    ticket = next(e["ticket"] for e in maker.run(Request(source=tone(30))) if e["type"] == "brief")
+    spent["on"] = True
+    for _ in range(30):
+        list(maker.again(ticket, ["monday"]))
+    spent["on"] = False
+    assert "piece" in {e["type"] for e in maker.again(ticket, ["monday"])}
