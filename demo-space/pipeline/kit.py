@@ -6,7 +6,9 @@ import contextvars
 import json
 import logging
 import queue
+import secrets
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -135,9 +137,9 @@ def remove_bad_quotes(draft: dict, transcript: Transcript) -> int:
             continue
         if block["type"] == "scripture" and wrong:
             removed += 1
-            if not block["reference"].strip():
-                continue
-            block = {**block, "text": ""}
+            continue
+        if block["type"] == "scripture" and not block["text"].strip():
+            continue  # A bare reference on its own line says nothing. It belongs in a sentence.
         kept.append(block)
     if "blocks" in draft:
         draft["blocks"] = kept
@@ -147,6 +149,9 @@ def remove_bad_quotes(draft: dict, transcript: Transcript) -> int:
 class KitMaker:
     def __init__(self, settings: Settings, gateway: Gateway, speech_call: Callable, local=None):
         self.s, self.llm, self.speech_call, self.local = settings, gateway, speech_call, local
+        # Finished plans stay in memory for an hour so single pieces can be written again.
+        self._plans: dict[str, dict] = {}
+        self._plans_lock = threading.Lock()
 
     # --- steps -------------------------------------------------------------
 
@@ -292,14 +297,44 @@ class KitMaker:
 
     # --- the whole job -----------------------------------------------------
 
+    def _remember(self, **plan) -> str:
+        ticket = secrets.token_urlsafe(24)
+        with self._plans_lock:
+            old = time.time() - 3600
+            self._plans = {k: p for k, p in self._plans.items() if p["at"] > old}
+            while len(self._plans) >= 100:
+                self._plans.pop(next(iter(self._plans)))
+            self._plans[ticket] = {**plan, "at": time.time(), "left": 21}
+        return ticket
+
+    def again(self, ticket: str, ids: list[str]) -> Iterator[dict]:
+        """Write some pieces of an earlier week again, from the same plan."""
+        with self._plans_lock:
+            plan = self._plans.get(ticket)
+            if not plan or plan["at"] < time.time() - 3600:
+                raise UserError("This week can only be rewritten within an hour of making it.")
+            ids = [i for i in dict.fromkeys(ids) if i in plan["allowed"]]
+            if not ids or plan["left"] < len(ids):
+                raise UserError("You've used all the rewrites for this week. You can still edit by hand.")
+            plan["left"] -= len(ids)
+
+        def work(emit: Callable, stop: threading.Event) -> None:
+            self._write_all(ids, plan, Meter(), emit, stop)
+            emit({"type": "done"})
+
+        return self._stream(work)
+
     def run(self, req: Request) -> Iterator[dict]:
+        return self._stream(lambda emit, stop: self._work(req, emit, stop))
+
+    def _stream(self, job: Callable) -> Iterator[dict]:
         """Yields progress events. Work happens in a thread so progress can stream."""
         events: queue.Queue = queue.Queue()
         stop = threading.Event()
 
         def work() -> None:
             try:
-                self._work(req, events.put, stop)
+                job(events.put, stop)
             except UserError as exc:
                 events.put({"type": "error", "message": str(exc)})
             except Exception as exc:
@@ -339,23 +374,36 @@ class KitMaker:
         emit({"type": "step", "step": "plan", "done": 0, "total": 1})
         context = self.context(transcript, req.samples, req.kind)
         brief = self.make_brief(context, transcript, meter)
-        emit({"type": "brief", "brief": brief})
-
-        days: list[str | None] = [None, *DAYS] if req.pilot else [None, "Monday"]
-        jobs = {
-            (d or "Recap").lower(): (lambda d=d: self.email(d, req, context, brief, transcript, meter))
-            for d in days
-        }
+        ids = ["recap", *(d.lower() for d in DAYS), "social"] if req.pilot else ["recap", "monday"]
+        plan = {"req": req, "context": context, "brief": brief, "transcript": transcript, "allowed": ids}
+        emit({"type": "brief", "brief": brief, "ticket": self._remember(**plan)})
+        failed = self._write_all(ids, plan, meter, emit, stop)
+        if stop.is_set():
+            return
+        log.info("kit done pilot=%s seconds=%d cost=%.3f complete=%s failed=%d",
+                 req.pilot, seconds, meter.dollars, meter.known, failed)
+        done = {"type": "done", "failed": failed, "pilot": req.pilot, "claims_checked": self.llm.checks_claims}
         if req.pilot:
-            jobs["social"] = lambda: self.social(context, brief, transcript, meter)
+            done["cost"] = round(meter.dollars, 3)
+            done["cost_complete"] = meter.known
+        emit(done)
+
+    def _write_all(self, ids: list[str], plan: dict, meter: Meter, emit: Callable, stop: threading.Event) -> int:
+        context, brief, transcript = plan["context"], plan["brief"], plan["transcript"]
+
+        def write(name: str) -> dict:
+            if name == "social":
+                return self.social(context, brief, transcript, meter)
+            day = None if name == "recap" else name.title()
+            return self.email(day, plan["req"], context, brief, transcript, meter)
 
         failed = 0
-        with ThreadPoolExecutor(len(jobs)) as pool:
-            running = {pool.submit(contextvars.copy_context().run, job): name for name, job in jobs.items()}
+        with ThreadPoolExecutor(len(ids)) as pool:
+            running = {pool.submit(contextvars.copy_context().run, write, name): name for name in ids}
             for future in as_completed(running):
                 if stop.is_set():
                     pool.shutdown(wait=False, cancel_futures=True)
-                    return
+                    break
                 try:
                     emit({"type": "piece", "piece": future.result()})
                 except Exception as exc:
@@ -364,10 +412,4 @@ class KitMaker:
                         log.error("piece failed: %s", type(exc).__name__, exc_info=True)
                     message = str(exc) if isinstance(exc, UserError) else "This one didn't finish."
                     emit({"type": "piece_failed", "id": running[future], "message": message})
-        log.info("kit done pilot=%s seconds=%d cost=%.3f complete=%s failed=%d",
-                 req.pilot, seconds, meter.dollars, meter.known, failed)
-        done = {"type": "done", "failed": failed, "pilot": req.pilot, "claims_checked": self.llm.checks_claims}
-        if req.pilot:
-            done["cost"] = round(meter.dollars, 3)
-            done["cost_complete"] = meter.known
-        emit(done)
+        return failed

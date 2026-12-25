@@ -104,6 +104,16 @@ def make_kit(file: FileData, options: dict, request: gr.Request) -> Iterator[str
             shutil.rmtree(path.parent, ignore_errors=True)
 
 
+@app.api(name="write_again", concurrency_limit=3)
+def write_again(ticket: str, ids: list, request: gr.Request) -> Iterator[str]:
+    """A separate request on purpose: Hugging Face's GPU pass lasts about two minutes, and this gets a new one."""
+    try:
+        for event in maker.again(str(ticket)[:100], [str(i)[:20] for i in ids[:10]]):
+            yield json.dumps(event, ensure_ascii=False)
+    except UserError as exc:
+        yield json.dumps({"type": "error", "message": str(exc)})
+
+
 class Block(BaseModel):
     type: Literal["paragraph", "quote", "scripture", "action"]
     text: str = Field(max_length=5000)

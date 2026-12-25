@@ -62,3 +62,18 @@ def test_quota_message_is_helpful():
 
     with pytest.raises(UserError, match="Sign in to Hugging Face"):
         LocalWriter(spent, gather=0).json("m", ASK, "x", SCHEMA, Meter())
+
+
+def test_rewrites_need_a_real_ticket_and_run_out(settings, tone):
+    from fakes import FakeGateway, fake_speech
+
+    maker = KitMaker(settings, FakeGateway(), fake_speech)
+    events = list(maker.run(Request(source=tone(30))))
+    ticket = next(e["ticket"] for e in events if e["type"] == "brief")
+    again = list(maker.again(ticket, ["monday", "friday"]))
+    assert [e["piece"]["id"] for e in again if e["type"] == "piece"] == ["monday"]  # friday needs a code
+    with pytest.raises(UserError, match="within an hour"):
+        maker.again("made-up", ["monday"])
+    with pytest.raises(UserError, match="used all"):
+        for _ in range(30):
+            list(maker.again(ticket, ["monday"]))

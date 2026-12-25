@@ -18,6 +18,7 @@ from fakes import FakeGateway, email, fake_speech
 from playwright.sync_api import sync_playwright
 
 import app as site
+from pipeline.config import UserError
 
 shots = Path(sys.argv[1])
 shots.mkdir(parents=True, exist_ok=True)
@@ -27,6 +28,9 @@ seen = {}
 def writer(messages):
     time.sleep(0.4)
     task = messages[-1]["content"]
+    if "Write the Friday email" in task and not seen.get("friday"):
+        seen["friday"] = True
+        raise UserError("busy")
     if "Write the Tuesday email" in task or "<problems>" in task:
         return email(blocks=[{"type": "paragraph", "text": "He said \u201cthis was never said at all\u201d.", "reference": ""}])
     day = re.search(r"Write the (\w+) (?:recap )?email", task).group(1).title()
@@ -123,6 +127,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(500)
     page.screenshot(path=shots / "4-writing.png", full_page=True)
     page.wait_for_function("document.querySelector('#status').textContent.includes('ready')", timeout=60000)
+    check("a failed day is written again by itself", seen.get("friday") and "finish" not in page.inner_text("#window"))
     check("all six days lit", page.locator(".pane.lit").count() == 6)
     # The browser client uploads the prepared file, which must be far smaller than the video.
     suffix, size, magic = seen["upload"]
@@ -137,6 +142,10 @@ with sync_playwright() as p:
         return all(f"Headline for {d.title()}" in text for d, text in got.items())
 
     check("every day shows its own email", each_day())
+    page.click("[data-id=monday]")
+    page.click("text=Write this one again")
+    page.wait_for_function("document.querySelector('#status').textContent.includes('new version')")
+    check("one email can be rewritten", "Headline for Monday" in page.frame_locator("iframe").locator("body").inner_text())
     page.click("[data-id=tuesday]")
     check("problem is shown", "this was never said at all" in page.inner_text(".check"))
     page.screenshot(path=shots / "5-problem.png", full_page=True)

@@ -78,7 +78,17 @@ def test_quotes_still_wrong_after_rewrite_never_ship(make):
     assert piece["removed_quotes"] == 2
     assert "Peace is a boat for everyone" not in piece["html"] + piece["plain"]
     assert "Be still and know" not in piece["html"] + piece["plain"]
-    assert {p["excerpt"] for p in piece["problems"]} == {"the storm always passes in time", "Psalm 46:10"}
+    # The unread verse is dropped whole, reference included, so only the inline quote still needs a person.
+    assert "Psalm 46:10" not in piece["html"] + piece["plain"]
+    assert {p["excerpt"] for p in piece["problems"]} == {"the storm always passes in time"}
+    assert piece["references"] == []
+
+
+def test_reference_nobody_mentioned_is_flagged_for_a_person(make):
+    draft = {**bad_email(), "blocks": [{"type": "paragraph", "text": "It is all there in Psalm 46:10.", "reference": ""}]}
+    events, _ = make(FakeGateway(email=lambda m: draft), pilot=False)
+    piece = pieces(events)["recap"]
+    assert "Psalm 46:10" in {p["excerpt"] for p in piece["problems"]}
     assert piece["references"] == ["Psalm 46:10"]
 
 

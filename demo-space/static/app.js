@@ -94,6 +94,7 @@ function handle(event) {
   if (event.type === "transcript") Object.assign(kit, { paragraphs: event.paragraphs, fixes: event.fixes, seconds: event.seconds, levels: event.levels });
   if (event.type === "brief") {
     kit.brief = event.brief;
+    kit.ticket = event.ticket;
     kit.expected = kit.pilot ? DAYS : DAYS.slice(0, 2);
     say("Writing and checking each email");
   }
@@ -102,9 +103,47 @@ function handle(event) {
     if (!current && event.piece.kind === "email") open(event.piece.id);
   }
   if (event.type === "piece_failed") kit.failed[event.id] = event.message;
-  if (event.type === "done") { kit.done = true; kit.claimsChecked = event.claims_checked; }
+  if (event.type === "done") { kit.done = true; if ("claims_checked" in event) kit.claimsChecked = event.claims_checked; }
   if (event.type === "error") throw new Error(event.message);
   paint();
+}
+
+async function follow(job) {
+  for await (const message of job) {
+    if (message.type === "data") {
+      const event = JSON.parse(message.data[0]);
+      handle(event);
+      if (event.type === "done") return;
+    }
+    if (message.type === "status" && message.stage === "error") throw new Error("The connection to the server was lost. Please try again.");
+    if (message.type === "status" && message.stage === "pending" && message.position > 0 && !kit.paragraphs) say(`Waiting for a free place. ${message.position} ahead of you.`);
+  }
+  throw new Error("The connection to the server was lost. Please try again.");
+}
+const connect = async () => (await import("/static/vendor/gradio-client.min.js")).Client.connect(location.origin, { events: ["data", "status"] });
+async function writeAgain(piece) {
+  if (busy) return;
+  busy = true;
+  fail("");
+  kit.expected = [piece.id];
+  const before = kit.pieces[piece.id];
+  delete kit.pieces[piece.id];
+  say(`Writing ${piece.label} again`);
+  paint();
+  try {
+    await follow((await connect()).submit("/write_again", [kit.ticket, [piece.id]]));
+    if (!kit.pieces[piece.id]) throw new Error(kit.failed[piece.id] || "That didn’t finish. Please try again.");
+    delete kit.approved[piece.id];
+    say("Here is a new version.");
+  } catch (error) {
+    kit.pieces[piece.id] = before;
+    say("");
+    fail(error.message);
+  }
+  delete kit.failed[piece.id];
+  busy = false;
+  keep();
+  open(piece.id);
 }
 
 $("form").addEventListener("submit", async (e) => {
@@ -127,21 +166,19 @@ $("form").addEventListener("submit", async (e) => {
       : `The free demo takes recordings up to ${limits.public_minutes} minutes. Try a shorter clip, or add an access code.`);
     if (blob.size > MAX_FALLBACK) throw new Error("This file is too large for this browser to prepare. Export the audio as MP3 and try that.");
     say("Uploading");
-    const { Client, handle_file } = await import("/static/vendor/gradio-client.min.js");
-    const client = await Client.connect(location.origin, { events: ["data", "status"] });
+    const { handle_file } = await import("/static/vendor/gradio-client.min.js");
+    const client = await connect();
     const job = client.submit("/make_kit", { file: handle_file(blob), options });
-    let finished = false;
-    for await (const message of job) {
-      if (message.type === "data") {
-        const event = JSON.parse(message.data[0]);
-        handle(event);
-        if (event.type === "done") finished = true;
-      }
-      if (message.type === "status" && message.stage === "error") throw new Error("The connection to the server was lost. Please try again.");
-      if (message.type === "status" && message.stage === "pending" && message.position > 0 && !kit.paragraphs) say(`Waiting for a free place. ${message.position} ahead of you.`);
-      if (finished) break;
+    await follow(job);
+    const late = Object.keys(kit.failed);
+    if (late.length) {
+      say(late.length > 1 ? `Finishing the last ${late.length}` : "Finishing the last one");
+      kit.failed = {};
+      kit.expected = late;
+      paint();
+      try { await follow(client.submit("/write_again", [kit.ticket, late])); }
+      catch { for (const id of late) if (!kit.pieces[id]) kit.failed[id] = "Didn’t finish"; }
     }
-    if (!finished) throw new Error("The connection to the server was lost. Please try again.");
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     audioUrl = URL.createObjectURL(file);
     $("player").src = audioUrl;
@@ -259,6 +296,7 @@ function mailView(piece) {
       el("div", { className: "buttons" },
         button(approved ? "Approved. Undo" : "Approve", () => approve(piece), approved ? "plain" : "primary"),
         button("Edit", () => $("view").replaceChildren(editView(piece))),
+        kit.ticket ? button("Write this one again", () => writeAgain(piece)) : null,
         button("Copy designed email", (e) => copy(e.currentTarget, piece.plain, piece.html)),
         button("Copy plain text", (e) => copy(e.currentTarget, `${piece.email.subject}\n\n${piece.plain}`)),
         button("Download HTML", () => download(`${piece.id}.html`, piece.html))),
