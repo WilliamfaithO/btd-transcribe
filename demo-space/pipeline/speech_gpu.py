@@ -1,4 +1,4 @@
-"""Cohere Transcribe 2 on Hugging Face ZeroGPU. Imported only when PUBLIC_SPEECH=zerogpu."""
+"""Cohere Transcribe 2 on Hugging Face ZeroGPU. Imported when ENGINE=gpu or PUBLIC_SPEECH=zerogpu."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ model = AutoModelForSpeechSeq2Seq.from_pretrained(MODEL_ID, device_map="cuda", d
 
 def _duration(path: str, language: str | None, seconds: float) -> int:
     # Visitors without a login have about two minutes a day, so ask for as little as is safe.
-    return int(min(60, 20 + seconds / 30))
+    return int(min(110, 25 + seconds / 30))
 
 
 @spaces.GPU(duration=_duration)

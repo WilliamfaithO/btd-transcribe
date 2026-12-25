@@ -36,12 +36,17 @@ settings = Settings()
 limits = Limits(settings)
 
 local_speech = None
-if settings.public_speech == "zerogpu":
+if settings.engine == "gpu" or settings.public_speech == "zerogpu":
     from pipeline.speech_gpu import transcribe as local_speech
 
-maker = KitMaker(
-    settings, Gateway(settings.gateway_key), OpenRouterSpeech(settings.openrouter_key), local_speech
-)
+if settings.engine == "gpu":
+    from pipeline.batch import LocalWriter
+    from pipeline.writer_gpu import generate
+
+    writer = LocalWriter(generate)
+else:
+    writer = Gateway(settings.gateway_key)
+maker = KitMaker(settings, writer, OpenRouterSpeech(settings.openrouter_key), local_speech)
 app = gr.Server(title="BTD Transcribe")
 
 
@@ -71,10 +76,10 @@ def make_kit(file: FileData, options: dict, request: gr.Request) -> Iterator[str
     path = None
     try:
         path = uploaded(file)
-        if settings.showcase:
-            raise UserError("Uploads are not open yet. You can still look at the finished example.")
         code = str(options.get("code") or "").strip()[:200]
         pilot = limits.is_pilot(code)
+        if settings.showcase and not pilot:
+            raise UserError("Making a week needs an access code for now. You can still explore the examples.")
         limits.take(pilot, code if pilot else visitor(request))
         words = [w.strip()[:80] for w in str(options.get("glossary") or "").splitlines()]
         events = maker.run(
@@ -86,6 +91,7 @@ def make_kit(file: FileData, options: dict, request: gr.Request) -> Iterator[str
                 colour=str(options.get("colour") or ""),
                 glossary=[w for w in words if w][:300],
                 samples=str(options.get("samples") or "")[:20000],
+                kind=str(options.get("kind") or ""),
             )
         )
         for event in events:
@@ -129,7 +135,7 @@ def public_config() -> dict:
     return {
         "public_minutes": settings.public_minutes,
         "pilot_minutes": settings.pilot_minutes,
-        "ready": bool(settings.gateway_key and (settings.openrouter_key or local_speech)),
+        "ready": bool(writer.key and (settings.openrouter_key or local_speech)),
         "contact": settings.contact_url,
         "showcase": settings.showcase,
     }

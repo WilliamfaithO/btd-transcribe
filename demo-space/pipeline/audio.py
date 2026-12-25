@@ -7,15 +7,17 @@ import subprocess
 from pathlib import Path
 
 import imageio_ffmpeg
+import numpy as np
 
 from .config import UserError
 
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 CHUNK_SECONDS = 20 * 60
 SEARCH_SECONDS = 60
 
 
 def _run(args: list[str], timeout: int = 900) -> str:
-    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-nostdin", *args]
+    cmd = [FFMPEG, "-hide_banner", "-nostdin", *args]
     try:
         done = subprocess.run(
             cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -81,3 +83,17 @@ def split(audio: Path, seconds: float, folder: Path) -> list[tuple[Path, float]]
              + ["-ac", "1", "-ar", "16000", "-b:a", "32k", str(part)])
         parts.append((part, a))
     return parts
+
+
+def levels(path: Path, bars: int = 180) -> list[int]:
+    """Loudness across the recording, 0 to 100, for drawing it."""
+    raw = subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(path), "-ac", "1", "-ar", "4000", "-f", "s16le", "-"],
+        capture_output=True, timeout=300,
+    ).stdout
+    sound = np.frombuffer(raw[: len(raw) // 2 * 2], np.int16).astype(np.float32)
+    if len(sound) < bars:
+        return []
+    loud = np.array([np.sqrt(np.mean(part**2)) for part in np.array_split(sound, bars)])
+    top = np.percentile(loud, 97) or 1.0
+    return [int(min(100, 100 * v / top)) for v in loud]

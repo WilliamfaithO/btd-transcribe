@@ -1,4 +1,7 @@
-# Added to requirements.txt when PUBLIC_SPEECH=zerogpu. "spaces" is supplied by Hugging Face.
+# Added to requirements.txt when ENGINE=gpu. "spaces" is supplied by Hugging Face.
 torch
+torchvision
 torchaudio
+accelerate
+librosa
 transformers[audio,torch]==5.27.0

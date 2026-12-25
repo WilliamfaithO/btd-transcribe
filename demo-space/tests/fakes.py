@@ -50,6 +50,9 @@ POSTS = {"facebook": "fb", "instagram": "ig", "linkedin": "li", "thread": ["one"
 class FakeGateway:
     """Answers by schema name. Pass a function to override one."""
 
+    checks_claims = True
+    key = "fake"
+
     def __init__(self, **answers):
         self.answers = {
             "fixes": {"fixes": [{"find": "Okon kwo", "replace": "Okonkwo"}]},

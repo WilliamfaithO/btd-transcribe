@@ -26,7 +26,7 @@ def last(prompt):
 
 def test_pilot_gets_the_whole_week(make):
     events, gateway = make()
-    assert set(pieces(events)) == {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "social"}
+    assert set(pieces(events)) == {"recap", "monday", "tuesday", "wednesday", "thursday", "friday", "social"}
     assert events[-1]["type"] == "done" and events[-1]["failed"] == 0 and events[-1]["cost"] > 0
     transcript = next(e for e in events if e["type"] == "transcript")
     assert transcript["fixes"] == [{"from": "Okon kwo", "to": "Okonkwo", "count": 1}]
@@ -35,7 +35,7 @@ def test_pilot_gets_the_whole_week(make):
 
 def test_public_gets_a_taster_and_no_cost_figure(make):
     events, _ = make(pilot=False)
-    assert set(pieces(events)) == {"sunday", "monday"}
+    assert set(pieces(events)) == {"recap", "monday"}
     assert "cost" not in events[-1]
 
 
@@ -66,7 +66,7 @@ def test_wrong_quotes_are_sent_back_and_fixed(make):
         return email() if "<problems>" in last(messages) else bad_email()
 
     events, gateway = make(FakeGateway(email=writer), pilot=False)
-    assert pieces(events)["sunday"]["problems"] == []
+    assert pieces(events)["recap"]["problems"] == []
     revision = next(last(m) for n, _, m in gateway.calls if n == "email" and "<problems>" in last(m))
     for wrong in ("the storm always passes in time", "Peace is a boat for everyone.", "Be still and know", "Psalm 46:10"):
         assert wrong in revision
@@ -74,7 +74,7 @@ def test_wrong_quotes_are_sent_back_and_fixed(make):
 
 def test_quotes_still_wrong_after_rewrite_never_ship(make):
     events, _ = make(FakeGateway(email=lambda m: bad_email()), pilot=False)
-    piece = pieces(events)["sunday"]
+    piece = pieces(events)["recap"]
     assert piece["removed_quotes"] == 2
     assert "Peace is a boat for everyone" not in piece["html"] + piece["plain"]
     assert "Be still and know" not in piece["html"] + piece["plain"]
@@ -99,7 +99,7 @@ def test_failed_check_is_disclosed(make):
         raise UserError("down")
 
     events, _ = make(FakeGateway(problems=broken), pilot=False)
-    assert "read this one closely" in pieces(events)["sunday"]["problems"][0]["why"]
+    assert "read this one closely" in pieces(events)["recap"]["problems"][0]["why"]
 
 
 def test_failed_brief_ends_with_one_error(make):

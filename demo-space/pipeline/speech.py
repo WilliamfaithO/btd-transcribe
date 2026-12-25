@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from . import audio
+from .batch import gpu_problem
 from .config import Settings, UserError
 from .llm import RETRY, Meter
 from .transcript import Transcript, align
@@ -82,6 +83,7 @@ def transcribe(
     meter: Meter,
     progress: Callable[[int, int], None] = lambda done, total: None,
     local: Callable[[str, str | None, float], dict] | None = None,
+    levels: list[int] | None = None,
 ) -> tuple[Transcript, float, list[str]]:
     """Returns the transcript, its length, and the models that were used."""
     order = [settings.speech, settings.speech_backup]
@@ -94,10 +96,15 @@ def transcribe(
     with tempfile.TemporaryDirectory(prefix="btd-") as tmp:
         folder = Path(tmp)
         small, seconds = audio.prepare(source, folder, max_seconds)
+        if levels is not None:
+            levels.extend(audio.levels(small))
 
         if local and (not language or language in COHERE_LANGUAGES):
             progress(0, 1)
-            result = local(str(small), language, seconds)
+            try:
+                result = local(str(small), language, seconds)
+            except Exception as exc:
+                raise gpu_problem(exc) from exc
             words = align(result["text"], result["words"], 0.0, seconds)
             used.add("cohere-transcribe-2 (shared GPU)")
             progress(1, 1)

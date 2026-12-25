@@ -8,13 +8,14 @@ sdk_version: 6.34.0
 python_version: "3.12"
 app_file: app.py
 pinned: false
-license: mit
-short_description: One message in, a week of emails out
+startup_duration_timeout: 1h
+suggested_hardware: zero-a10g
+short_description: One recording in, a week of emails out
 ---
 
 # BTD Transcribe
 
-Turns a sermon or talk into a recap email, five weekday emails, social posts and the best quotes.
+Turns a talk, podcast, video or sermon into a recap email, five weekday emails, social posts and the best quotes.
 
 ## Settings (Space secrets)
 
@@ -24,7 +25,8 @@ Turns a sermon or talk into a recap email, five weekday emails, social posts and
 | `OPENROUTER_API_KEY` | Yes | Speech to text |
 | `ACCESS_CODES` | For pilots | Comma separated codes that unlock full recordings and the whole week |
 
-Set `SHOWCASE` to `true` to show only the finished example and the contact button. It needs no keys and costs nothing.
+Set `ENGINE` to `gpu` to run open models on the free shared GPU. No keys are needed and nothing is billed.
+Set `SHOWCASE` to `true` so visitors only see the examples, and making a week needs an access code.
 `CONTACT_URL` is where that button leads: an `https://` form or a `mailto:` link.
 
 Optional variables: `PUBLIC_SPEECH` (`api` or `zerogpu`), `PUBLIC_MAX_MINUTES`, `PUBLIC_DAILY_KITS`,

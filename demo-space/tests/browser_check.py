@@ -29,7 +29,7 @@ def writer(messages):
     task = messages[-1]["content"]
     if "Write the Tuesday email" in task or "<problems>" in task:
         return email(blocks=[{"type": "paragraph", "text": "He said \u201cthis was never said at all\u201d.", "reference": ""}])
-    day = re.search(r"Write the (\w+) (?:recap )?email", task).group(1)
+    day = re.search(r"Write the (\w+) (?:recap )?email", task).group(1).title()
     return email(headline=f"Headline for {day}")
 
 
@@ -86,14 +86,16 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#limits').textContent.length > 5")
     page.screenshot(path=shots / "1-home.png", full_page=True)
 
-    page.click("#example")
     page.wait_for_selector("iframe")
+    check("opens on a finished example", page.locator(".pane.lit").count() == 6 and page.locator(".wave i.on").count() > 0)
+    page.click("[data-example=church]")
+    page.wait_for_function("document.querySelector('#title').textContent.includes('Harbour')")
+    page.click("[data-id=thursday]")
     page.wait_for_timeout(1200)
     page.screenshot(path=shots / "2-example.png", full_page=True)
     page.click("[data-tab=quotes]")
     page.screenshot(path=shots / "3-quotes.png", full_page=True)
-    page.click("#again")
-    check("example closes back to the form", page.is_visible("#form"))
+    check("the form stays in view beside the example", page.is_visible("#form"))
 
     page.set_input_files("#file", long_clip)
     page.click("#go")
@@ -128,7 +130,7 @@ with sync_playwright() as p:
 
     def each_day():
         got = {}
-        for day in ("sunday", "monday", "wednesday", "thursday", "friday"):
+        for day in ("recap", "monday", "wednesday", "thursday", "friday"):
             page.click(f"[data-id={day}]")
             page.wait_for_timeout(250)
             got[day] = page.frame_locator("iframe").locator("body").inner_text()
@@ -153,7 +155,7 @@ with sync_playwright() as p:
     check("transcript plays from the recording", page.evaluate("!document.querySelector('#player').paused"))
     page.reload()
     page.wait_for_selector("iframe")
-    check("week survives a reload", page.locator(".pane.lit").count() == 6 and "Approved" in page.inner_text("[data-id=tuesday]"))
+    check("week survives a reload", page.locator(".pane.lit").count() == 6 and "approved" in page.get_attribute("[data-id=tuesday]", "class"))
     check("every day is still right after a reload", each_day())
 
     page.set_viewport_size({"width": 390, "height": 844})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import queue
@@ -17,6 +18,8 @@ from .llm import Gateway, Meter
 from .transcript import Transcript, quoted_passages
 
 log = logging.getLogger("btd.kit")
+KINDS = {"talk": "a talk or panel at an event", "podcast": "a podcast or show", "sermon": "a sermon or church message",
+         "class": "a class or workshop", "video": "a video for an online audience"}
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 SOCIAL = {"facebook": "Facebook", "instagram": "Instagram", "linkedin": "LinkedIn"}
 
@@ -78,6 +81,7 @@ class Request:
     colour: str = "#1f4e79"
     glossary: list[str] = field(default_factory=list)
     samples: str = ""
+    kind: str = ""
 
 
 def _strings(value) -> Iterator[str]:
@@ -111,6 +115,14 @@ def code_problems(draft: dict, transcript: Transcript, cited: set[str]) -> list[
                 out.append({"kind": "unsupported", "excerpt": ref["reference"], "why": "The speaker did not cite this reference."})
     unique = {(p["excerpt"], p["why"]): p for p in out}
     return list(unique.values())
+
+
+def moments(draft: dict, transcript: Transcript) -> list[list[float]]:
+    """Where in the recording this email quotes from, so the page can point at it."""
+    said = [b["text"] for b in draft.get("blocks", []) if b["type"] in ("quote", "scripture") and b["text"].strip()]
+    said += [p for t in _strings(draft) for p in quoted_passages(t)]
+    found = {transcript.when(s) for s in said} - {None}
+    return [[round(a, 1), round(b, 1)] for a, b in sorted(found)]
 
 
 def remove_bad_quotes(draft: dict, transcript: Transcript) -> int:
@@ -152,9 +164,11 @@ class KitMaker:
             return []
         return transcript.correct(got["fixes"], glossary)
 
-    def context(self, transcript: Transcript, samples: str) -> list[dict]:
+    def context(self, transcript: Transcript, samples: str, kind: str = "") -> list[dict]:
         """The part every writing call shares, marked for caching so it is billed in full once."""
         parts = [f"<transcript>\n{transcript.text}\n</transcript>"]
+        if kind in KINDS:
+            parts.insert(0, f"This is {KINDS[kind]}.")
         if samples.strip():
             parts.append(f"<writing_samples>\n{samples.strip()[:20000]}\n</writing_samples>")
         return [
@@ -220,6 +234,8 @@ class KitMaker:
         return bool(excerpt.strip()) and any(excerpt.strip() in t for t in _strings(draft))
 
     def judge(self, draft: dict, transcript: Transcript, meter: Meter) -> list[dict]:
+        if not self.llm.checks_claims:
+            return []
         content = (
             f"<transcript>\n{transcript.text}\n</transcript>\n\n{self.s.prompt('check')}\n\n"
             f"<draft>\n{json.dumps(draft, ensure_ascii=False)}\n</draft>"
@@ -252,9 +268,10 @@ class KitMaker:
         refs = {r["reference"] for t in _strings(draft) for r in bible.find_references(t)}
         refs |= {b["reference"] for b in draft["blocks"] if b["type"] == "scripture" and b["reference"]}
         return {
-            "id": (day or "Sunday").lower(),
+            "id": (day or "Recap").lower(),
             "kind": "email",
-            "label": day or "Sunday",
+            "label": day or "Recap",
+            "moments": moments(draft, transcript),
             "email": draft,
             "html": email_html.render(draft, req.sender, req.colour),
             "plain": email_html.plain(draft),
@@ -291,7 +308,8 @@ class KitMaker:
             finally:
                 events.put(None)
 
-        threading.Thread(target=work, daemon=True).start()
+        # Hugging Face finds out whose GPU allowance to use from the request context, so keep it.
+        threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True).start()
         try:
             while (event := events.get()) is not None:
                 yield event
@@ -303,35 +321,37 @@ class KitMaker:
         minutes = self.s.pilot_minutes if req.pilot else self.s.public_minutes
 
         emit({"type": "step", "step": "listen", "done": 0, "total": 1})
+        levels: list[int] = []
         transcript, seconds, models = speech.transcribe(
             req.source, self.s, self.speech_call, req.language, req.glossary, minutes * 60, meter,
             lambda done, total: emit({"type": "step", "step": "listen", "done": done, "total": total}),
-            local=None if req.pilot else self.local,
+            local=self.local if self.s.engine == "gpu" or not req.pilot else None,
+            levels=levels,
         )
         if stop.is_set():
             return
         fixes = self.fix_names(transcript, req.glossary, meter)
         emit({"type": "transcript", "paragraphs": transcript.paragraphs(), "seconds": round(seconds),
-              "fixes": fixes, "models": models})
+              "fixes": fixes, "models": models, "levels": levels})
         if stop.is_set():
             return
 
         emit({"type": "step", "step": "plan", "done": 0, "total": 1})
-        context = self.context(transcript, req.samples)
+        context = self.context(transcript, req.samples, req.kind)
         brief = self.make_brief(context, transcript, meter)
         emit({"type": "brief", "brief": brief})
 
         days: list[str | None] = [None, *DAYS] if req.pilot else [None, "Monday"]
         jobs = {
-            (d or "Sunday").lower(): (lambda d=d: self.email(d, req, context, brief, transcript, meter))
+            (d or "Recap").lower(): (lambda d=d: self.email(d, req, context, brief, transcript, meter))
             for d in days
         }
         if req.pilot:
             jobs["social"] = lambda: self.social(context, brief, transcript, meter)
 
         failed = 0
-        with ThreadPoolExecutor(4) as pool:
-            running = {pool.submit(job): name for name, job in jobs.items()}
+        with ThreadPoolExecutor(len(jobs)) as pool:
+            running = {pool.submit(contextvars.copy_context().run, job): name for name, job in jobs.items()}
             for future in as_completed(running):
                 if stop.is_set():
                     pool.shutdown(wait=False, cancel_futures=True)
@@ -346,7 +366,7 @@ class KitMaker:
                     emit({"type": "piece_failed", "id": running[future], "message": message})
         log.info("kit done pilot=%s seconds=%d cost=%.3f complete=%s failed=%d",
                  req.pilot, seconds, meter.dollars, meter.known, failed)
-        done = {"type": "done", "failed": failed, "pilot": req.pilot}
+        done = {"type": "done", "failed": failed, "pilot": req.pilot, "claims_checked": self.llm.checks_claims}
         if req.pilot:
             done["cost"] = round(meter.dollars, 3)
             done["cost_complete"] = meter.known

@@ -118,7 +118,7 @@ def compare_writers(settings: Settings) -> None:
             flags = sum(len(p["problems"]) + p["removed_quotes"] for p in written[model])
             costs[f"{recording.name} | {model}"] = {"cost": round(meter.dollars, 3), "took": round(time.perf_counter() - started), "problems left": flags}
             print(recording.name, model, costs[f"{recording.name} | {model}"], flush=True)
-        for i, label in enumerate(["Sunday recap", "Wednesday"]):
+        for i, label in enumerate(["Recap", "Wednesday"]):
             order = random.sample(list(written), len(written))
             question = f"{n + 1}{'ab'[i]}"
             key[question] = {"recording": recording.name, **{letter: m for letter, m in zip("ABC", order, strict=False)}}

@@ -51,6 +51,8 @@ def _wait(attempt: int, response: httpx.Response | None) -> None:
 
 
 class Gateway:
+    checks_claims = True
+
     def __init__(self, key: str, client: httpx.Client | None = None):
         self.key = key
         self.client = client or httpx.Client(timeout=httpx.Timeout(240, connect=15))

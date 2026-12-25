@@ -57,9 +57,11 @@ class Settings:
         default_factory=lambda: _codes(_env("ACCESS_CODES", "")),
         repr=False,
     )
-    # Example and contact button only. Uploads are refused, so nothing can be billed.
+    # Visitors see the examples and the contact button. Making a week needs an access code.
     showcase: bool = field(default_factory=_showcase)
-    # Where "Get this for your church" leads: a form or a mailto link. Hidden when empty.
+    # "api" uses paid services. "gpu" runs open models on Hugging Face's free shared GPU.
+    engine: str = field(default_factory=lambda: _env("ENGINE", "api"))
+    # Where the "Ask for a sample" button leads: a form or a mailto link. Hidden when empty.
     contact_url: str = field(default_factory=_contact)
     writer: str = field(default_factory=lambda: _env("WRITER_MODEL", "anthropic/claude-opus-5.6"))
     checker: str = field(default_factory=lambda: _env("CHECKER_MODEL", "anthropic/claude-haiku-5.5"))
@@ -70,7 +72,7 @@ class Settings:
     # "api" or "zerogpu". Applies to public visitors; pilots always use the API.
     public_speech: str = field(default_factory=lambda: _env("PUBLIC_SPEECH", "api"))
     public_minutes: int = field(default_factory=lambda: int(_env("PUBLIC_MAX_MINUTES", "10")))
-    pilot_minutes: int = field(default_factory=lambda: int(_env("PILOT_MAX_MINUTES", "150")))
+    pilot_minutes: int = field(default_factory=lambda: int(_env("PILOT_MAX_MINUTES", "60" if _env("ENGINE", "api") == "gpu" else "150")))
     public_daily: int = field(default_factory=lambda: int(_env("PUBLIC_DAILY_KITS", "15")))
     visitor_daily: int = field(default_factory=lambda: int(_env("VISITOR_DAILY_KITS", "2")))
     pilot_daily: int = field(default_factory=lambda: int(_env("PILOT_DAILY_KITS", "20")))

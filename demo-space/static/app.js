@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
-const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday"];
-const FIELDS = ["sender", "colour", "glossary", "samples", "language", "code"];
+const DAYS = ["recap", "monday", "tuesday", "wednesday", "thursday", "friday"];
+const FIELDS = ["sender", "colour", "glossary", "samples", "language", "code", "kind"];
 const KIT = "btd-kit", PROFILE = "btd-profile";
 const MAX_FALLBACK = 1024 ** 3;
 
@@ -28,20 +28,22 @@ function fail(text) { $("error").textContent = text || ""; $("error").hidden = !
 const saved = store.get(PROFILE) || {};
 for (const id of FIELDS) if (saved[id]) $(id).value = saved[id];
 const profile = () => Object.fromEntries(FIELDS.map((id) => [id, $(id).value]));
-$("voice").addEventListener("change", () => { store.set(PROFILE, profile()); showLimits(); });
+$("voice").addEventListener("change", () => store.set(PROFILE, profile()));
 
 function showLimits() {
   if (!limits) return;
-  $("limits").textContent = $("code").value.trim()
-    ? `With an access code: recordings up to ${limits.pilot_minutes} minutes, and the full week.`
-    : `Free: recordings up to ${limits.public_minutes} minutes, with the recap and Monday’s email. An access code unlocks full services and the whole week.`;
+  const coded = $("code").value.trim();
+  $("limits").textContent = coded ? `Recordings up to ${limits.pilot_minutes} minutes, with the full week.`
+    : limits.showcase ? "Making your own needs an access code while we’re testing."
+    : `Without a code: up to ${limits.public_minutes} minutes, with the recap and Monday’s email.`;
 }
+$("code").addEventListener("input", () => { showLimits(); pick(file); });
+$("kind").addEventListener("change", () => store.set(PROFILE, profile()));
 fetch("/config.json").then((r) => r.json()).then((c) => {
   limits = c;
-  if (c.contact) { $("contact").href = c.contact; $("offer").hidden = false; }
-  if (c.showcase) { document.body.classList.add("showcase"); $("showcase").hidden = false; $("how").textContent = "Send us a sermon or talk."; return; }
+  if (c.contact) { $("contact").href = c.contact; $("contact").hidden = false; }
   showLimits();
-  if (!c.ready) fail("Writing isn’t switched on yet. You can still look at the finished example.");
+  if (!c.ready) $("limits").textContent = "Writing isn’t switched on yet. The finished weeks below still work.";
   pick(file);
 }).catch(() => fail("We couldn’t reach the server. Check your connection and reload."));
 
@@ -49,8 +51,9 @@ fetch("/config.json").then((r) => r.json()).then((c) => {
 function pick(chosen) {
   file = chosen || null;
   $("fileName").textContent = file ? file.name : "Choose a recording";
-  $("fileHint").textContent = file ? "Choose a different file" : "Audio or video. You can also drop it here.";
-  $("go").disabled = !file || busy || !limits?.ready;
+  $("fileHint").textContent = file ? "Choose a different file" : "Audio or video, or drop it here";
+  $("drop").classList.toggle("has", Boolean(file));
+  $("go").disabled = !file || busy || !limits?.ready || (limits.showcase && !$("code").value.trim());
 }
 $("file").addEventListener("change", (e) => { if (e.target.files[0]) { fail(""); pick(e.target.files[0]); } });
 for (const type of ["dragenter", "dragover"]) $("drop").addEventListener(type, (e) => { e.preventDefault(); $("drop").classList.add("over"); });
@@ -88,7 +91,7 @@ const STEPS = {
 };
 function handle(event) {
   if (event.type === "step") say(STEPS[event.step](event));
-  if (event.type === "transcript") Object.assign(kit, { paragraphs: event.paragraphs, fixes: event.fixes });
+  if (event.type === "transcript") Object.assign(kit, { paragraphs: event.paragraphs, fixes: event.fixes, seconds: event.seconds, levels: event.levels });
   if (event.type === "brief") {
     kit.brief = event.brief;
     kit.expected = kit.pilot ? DAYS : DAYS.slice(0, 2);
@@ -99,7 +102,7 @@ function handle(event) {
     if (!current && event.piece.kind === "email") open(event.piece.id);
   }
   if (event.type === "piece_failed") kit.failed[event.id] = event.message;
-  if (event.type === "done") kit.done = true;
+  if (event.type === "done") { kit.done = true; kit.claimsChecked = event.claims_checked; }
   if (event.type === "error") throw new Error(event.message);
   paint();
 }
@@ -113,9 +116,10 @@ $("form").addEventListener("submit", async (e) => {
   store.set(PROFILE, options);
   current = null;
   kit = { pieces: {}, failed: {}, approved: {}, expected: [], pilot, sender: options.sender, colour: options.colour };
-  $("form").hidden = true;
   say("Preparing the audio on your device");
+  $("view").replaceChildren();
   paint();
+  window.scrollTo(0, 0);
   try {
     const { blob, tooLong } = await shrink(file, pilot ? limits.pilot_minutes : limits.public_minutes);
     if (tooLong) throw new Error(pilot
@@ -147,38 +151,61 @@ $("form").addEventListener("submit", async (e) => {
   } catch (error) {
     say("");
     fail(error.message || "Something went wrong. Please try again.");
-    if (!Object.keys(kit.pieces).length) { kit = null; $("form").hidden = false; }
+    if (!Object.keys(kit.pieces).length) kit = null;
   } finally {
     busy = false;
     pick(file);
     paint();
-    if (current) open(current);
+    if (current) open(current); else if (!kit) example("talk");
   }
 });
 
 // --- showing the week ---
+const mine = () => Boolean(kit && !kit.example);
 function paint() {
   const has = Boolean(kit && Object.keys(kit.pieces).length);
-  document.body.classList.toggle("compact", has);
-  $("intro").hidden = Boolean(kit);
+  document.body.classList.toggle("busy", busy);
+  $("intro").hidden = busy || mine();
   $("result").hidden = !has;
-  $("again").hidden = !kit || busy;
+  $("again").hidden = !mine() || busy;
+  $("examples").hidden = busy || mine();
+  $("title").textContent = kit?.example ? `${kit.sender}, an invented example` : kit?.brief?.title || (kit ? "Your recording" : "");
+  for (const b of $("examples").children) b.setAttribute("aria-pressed", String(kit?.example && kit.name === b.dataset.example));
   for (const pane of $("window").children) {
     const id = pane.dataset.id, piece = kit?.pieces[id], failed = kit?.failed[id];
     const waiting = busy && !piece && !failed && (kit?.expected.includes(id));
     pane.classList.toggle("lit", Boolean(piece));
     pane.classList.toggle("working", Boolean(waiting));
     pane.classList.toggle("failed", Boolean(failed));
+    pane.classList.toggle("approved", Boolean(kit?.approved[id]));
     pane.disabled = !piece;
     pane.setAttribute("aria-current", String(current === id));
-    pane.querySelector("small").textContent = failed ? "Missed" : kit?.approved[id] ? "Approved" : piece ? "Ready" : waiting ? "Writing" : "";
+    pane.querySelector("small").textContent = failed ? "Didn’t finish" : piece ? piece.email.subject : waiting ? "Writing" : "";
   }
   for (const tab of document.querySelectorAll(".tabs button")) {
     const id = tab.dataset.tab;
-    tab.setAttribute("aria-current", String(current === id));
-    tab.disabled = id === "social" ? !kit?.pieces.social : id === "quotes" ? !kit?.brief : !kit?.paragraphs;
+    tab.setAttribute("aria-current", String(current === id || (id === "email" && DAYS.includes(current))));
+    tab.disabled = id === "email" ? !DAYS.some((d) => kit?.pieces[d]) : id === "social" ? !kit?.pieces.social : id === "quotes" ? !kit?.brief : !kit?.paragraphs;
   }
+  drawWave();
 }
+const BARS = 180;
+for (let n = 0; n < BARS; n++) { const bar = document.createElement("i"); bar.style.setProperty("--n", n); $("wave").append(bar); }
+function drawWave() {
+  const levels = kit?.levels?.length ? kit.levels : null, seconds = kit?.seconds || 0;
+  const spots = !seconds ? [] : current === "quotes" ? kit.brief.quotes.map((q) => [q.start, q.end]) : kit.pieces[current]?.moments || [];
+  $("wave").classList.toggle("playable", Boolean(audioUrl && seconds));
+  [...$("wave").children].forEach((bar, n) => {
+    const from = seconds * n / BARS, to = seconds * (n + 1) / BARS;
+    bar.style.setProperty("--h", levels ? Math.max(4, levels[Math.floor(n * levels.length / BARS)]) : busy ? 60 : 4);
+    bar.classList.toggle("on", spots.some(([a, b]) => a < to && b > from));
+  });
+  const where = spots.map(([a, b]) => audioUrl
+    ? el("button", { type: "button", textContent: clock(a), ariaLabel: `Play from ${clock(a)}`, onclick: () => play(a, b) })
+    : el("span", { textContent: clock(a) }));
+  $("moments").replaceChildren(...(where.length ? [current === "quotes" ? "The best lines are at" : "This email quotes the recording at", ...where] : []));
+}
+$("wave").addEventListener("click", (e) => { if (audioUrl && kit?.seconds && e.target.tagName === "I") play(kit.seconds * e.target.style.getPropertyValue("--n") / BARS); });
 function open(id) {
   current = id;
   const view = $("view");
@@ -187,7 +214,7 @@ function open(id) {
   paint();
 }
 $("window").addEventListener("click", (e) => { const p = e.target.closest(".pane"); if (p && !p.disabled) { open(p.dataset.id); $("view").focus({ preventScroll: true }); } });
-document.querySelector(".tabs").addEventListener("click", (e) => { if (e.target.dataset.tab) open(e.target.dataset.tab); });
+document.querySelector(".tabs").addEventListener("click", (e) => { const tab = e.target.dataset.tab; if (tab) open(tab === "email" ? DAYS.find((d) => kit.pieces[d]) : tab); });
 
 function checks(piece) {
   const items = piece.problems.map((p) => el("li", {}, el("strong", { textContent: `“${p.excerpt}” ` }), p.why));
@@ -235,7 +262,7 @@ function mailView(piece) {
         button("Copy designed email", (e) => copy(e.currentTarget, piece.plain, piece.html)),
         button("Copy plain text", (e) => copy(e.currentTarget, `${piece.email.subject}\n\n${piece.plain}`)),
         button("Download HTML", () => download(`${piece.id}.html`, piece.html))),
-      el("p", { className: "fine", textContent: "Approved emails teach the next week your voice. They are kept only in this browser." })));
+      el("p", { className: "fine", textContent: (kit.claimsChecked === false ? "Quotes are checked automatically. Other claims aren’t in this free version, so read for accuracy. " : "") + "Emails you approve teach the next week your voice. They stay in this browser." })));
 }
 function approve(piece) {
   if (kit.approved[piece.id]) delete kit.approved[piece.id];
@@ -295,8 +322,8 @@ function editView(piece) {
 
 function socialView() {
   const piece = kit.pieces.social;
-  return el("div", {}, checks(piece), ...piece.posts.map((post) =>
-    el("article", { className: "post" }, el("h3", { textContent: post.name }), el("p", { textContent: post.text }), button("Copy", (e) => copy(e.currentTarget, post.text)))));
+  return el("div", {}, checks(piece), el("div", { className: "cards" }, ...piece.posts.map((post) =>
+    el("article", { className: "post" }, el("h3", { textContent: post.name }), el("p", { textContent: post.text }), button("Copy", (e) => copy(e.currentTarget, post.text))))));
 }
 let stopAt = null;
 function play(start, end) {
@@ -309,7 +336,7 @@ $("player").addEventListener("timeupdate", () => { if (stopAt && $("player").cur
 
 function quotesView() {
   if (!kit.brief.quotes.length) return el("p", { textContent: "No short quotes stood out in this recording." });
-  return el("div", {}, ...kit.brief.quotes.map((q) => el("article", { className: "quote" },
+  return el("div", { className: "cards" }, ...kit.brief.quotes.map((q) => el("article", { className: "quote" },
     el("blockquote", { textContent: `“${q.text}”` }),
     el("div", { className: "fine", textContent: `${clock(q.start)} to ${clock(q.end)}. ${q.why}` }),
     el("div", { className: "row" }, audioUrl ? button("Play", () => play(q.start, q.end)) : null, button("Copy", (e) => copy(e.currentTarget, q.text))))));
@@ -320,33 +347,31 @@ function transcriptView() {
     el("button", { type: "button", className: "time", textContent: clock(p.t), disabled: !audioUrl, onclick: () => play(p.t) }), el("p", { textContent: p.text }))));
 }
 
-// --- example, new week, and picking up where you left off ---
-$("showExample").addEventListener("click", () => $("example").click());
-$("example").addEventListener("click", async () => {
+// --- examples, new week, and picking up where you left off ---
+async function example(name) {
   try {
-    const response = await fetch("/static/example.json");
+    const response = await fetch(`/static/example-${name}.json`);
     if (!response.ok) throw new Error();
-    kit = await response.json();
-    $("form").hidden = true;
-    fail("");
-    say("An example from a made-up message, so you can see what a finished week looks like.");
-    open("sunday");
-  } catch { fail("The example didn’t load. Please try again."); }
-});
+    const loaded = await response.json();
+    if (busy || mine()) return;
+    kit = { ...loaded, name };
+    open("recap");
+  } catch { fail("The example didn’t load. Reload the page to try again."); }
+}
+$("examples").addEventListener("click", (e) => { if (e.target.dataset.example) example(e.target.dataset.example); });
 $("again").addEventListener("click", () => {
-  if (!kit.example && !confirm("Start a new week? This one will be removed from this browser.")) return;
-  if (!kit.example) store.drop(KIT);
+  if (!confirm("Start a new week? This one will be removed from this browser.")) return;
+  store.drop(KIT);
   kit = null; current = null;
   if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; $("player").removeAttribute("src"); }
-  $("form").hidden = false;
-  say(""); fail(""); paint();
+  $("player").hidden = true;
+  say(""); fail(""); example("talk");
   window.scrollTo(0, 0);
 });
 addEventListener("beforeunload", (e) => { if (busy) e.preventDefault(); });
 const earlier = store.get(KIT);
-if (earlier?.pieces && Object.keys(earlier.pieces).length) {
+if (earlier?.pieces?.recap && Object.keys(earlier.pieces).length) {
   kit = earlier;
-  $("form").hidden = true;
   say("Here is the last week you made.");
   open(DAYS.find((d) => kit.pieces[d]) || "transcript");
-} else paint();
+} else example("talk");

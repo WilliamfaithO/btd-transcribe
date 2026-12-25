@@ -1,13 +1,18 @@
-"""Builds static/example.json: a finished week from an invented message, run through the real checks."""
+"""Builds the two finished weeks shown on the page, from invented talks, through the real quote checks."""
 
 import json
+import math
+import random
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from pipeline import bible, email_html
-from pipeline.kit import code_problems
+import example_talk
+
+from pipeline import email_html
+from pipeline.kit import DAYS, code_problems, moments
 from pipeline.transcript import Transcript, align
 
 SENDER, COLOUR = "Harbour Street Church", "#1b5e6b"
@@ -28,7 +33,7 @@ def mail(subject, preheader, headline, *blocks):
 
 
 EMAILS = {
-    "Sunday": mail(
+    "Recap": mail(
         "The lamp in the front window", "What we heard on Sunday, and one phone call to make", "Peace is who is in the boat",
         b("paragraph", "A grandmother who lived two streets from the water put a lamp in her front window every night. Nobody in the family fished. When her seven-year-old grandson asked why she bothered, she told him:"),
         b("quote", "the lamp is not for us, it is for whoever is still out there."),
@@ -89,31 +94,53 @@ QUOTES = [
     ("Your calm can reach people who never find out where it came from.", "A fresh point most people haven’t heard."),
 ]
 
-transcript = Transcript(align(TALK, [], 0, 214))
-cited = {"Mark 4"}
-pieces = {}
-for day, draft in EMAILS.items():
-    problems = code_problems(draft, transcript, cited)
-    if problems:
-        raise SystemExit(f"{day}: {problems}")
-    refs = sorted({b["reference"] for b in draft["blocks"] if b["reference"]})
-    pieces[day.lower()] = {
-        "id": day.lower(), "kind": "email", "label": day, "email": draft, "problems": [], "removed_quotes": 0,
-        "references": refs, "html": email_html.render(draft, SENDER, COLOUR), "plain": email_html.plain(draft),
+
+
+def drawn(seconds: float, transcript: Transcript, seed: str, bars: int = 180) -> list[int]:
+    """Invented talks have no recording, so draw one: loud where there are words, dips between sentences."""
+    rng = random.Random(seed)
+    ends = [w.end for w in transcript.words if w.text.rstrip().endswith((".", "?", "!"))]
+    out = []
+    for i in range(bars):
+        t = seconds * (i + 0.5) / bars
+        pause = min((abs(t - e) for e in ends), default=9) < seconds / bars * 0.55
+        out.append(int((22 if pause else 58 + 22 * math.sin(i / 7)) + rng.random() * 20))
+    return out
+
+
+def build(name, sender, colour, talk, emails, posts, quotes, cited, seconds):
+    transcript = Transcript(align(talk, [], 0, seconds))
+    pieces = {}
+    if list(emails) != ["Recap", *DAYS]:
+        raise SystemExit(f"{name}: wrong days")
+    for day, draft in emails.items():
+        if problems := code_problems(draft, transcript, cited):
+            raise SystemExit(f"{name} {day}: {problems}")
+        pieces[day.lower()] = {
+            "id": day.lower(), "kind": "email", "label": day, "email": draft, "problems": [], "removed_quotes": 0,
+            "references": sorted({b["reference"] for b in draft["blocks"] if b["reference"]}),
+            "moments": moments(draft, transcript),
+            "html": email_html.render(draft, sender, colour), "plain": email_html.plain(draft),
+        }
+    posts = [{"name": n, "text": t} for n, t in posts]
+    if problems := code_problems({"posts": posts}, transcript, cited):
+        raise SystemExit(f"{name} posts: {problems}")
+    pieces["social"] = {"id": "social", "kind": "social", "label": "Social posts", "posts": posts, "problems": [], "references": []}
+    found = []
+    for text, why in quotes:
+        start, end = transcript.when(text)
+        found.append({"text": text, "why": why, "start": round(start, 1), "end": round(end, 1)})
+    week = {
+        "example": True, "done": True, "pilot": True, "failed": {}, "approved": {}, "expected": [], "fixes": [],
+        "sender": sender, "colour": colour, "pieces": pieces, "brief": {"quotes": found},
+        "seconds": seconds, "levels": drawn(seconds, transcript, name),
+        "paragraphs": [{"t": round(transcript.when(p[:60].rsplit(" ", 1)[0])[0], 1), "text": p} for p in talk.split("\n")],
     }
-posts = [{"name": n, "text": t} for n, t in POSTS]
-if problems := code_problems({"posts": posts}, transcript, cited):
-    raise SystemExit(problems)
-pieces["social"] = {"id": "social", "kind": "social", "label": "Social posts", "posts": posts, "problems": [], "references": []}
-quotes = []
-for text, why in QUOTES:
-    start, end = transcript.when(text)
-    quotes.append({"text": text, "why": why, "start": round(start, 1), "end": round(end, 1)})
-example = {
-    "example": True, "done": True, "pilot": True, "failed": {}, "approved": {}, "expected": [], "fixes": [],
-    "sender": SENDER, "colour": COLOUR, "pieces": pieces, "brief": {"quotes": quotes},
-    "paragraphs": [{"t": round(transcript.when(p[:60].rsplit(" ", 1)[0])[0], 1), "text": p} for p in TALK.split("\n")],
-}
-out = Path(__file__).resolve().parent.parent / "static" / "example.json"
-out.write_text(json.dumps(example, ensure_ascii=False), encoding="utf-8")
-print("ok", bible.find_references(TALK))
+    out = Path(__file__).resolve().parent.parent / "static" / f"example-{name}.json"
+    out.write_text(json.dumps(week, ensure_ascii=False), encoding="utf-8")
+    print("ok", name, [len(p.get("moments", [])) for p in pieces.values()])
+
+
+build("church", SENDER, COLOUR, TALK, EMAILS, POSTS, QUOTES, {"Mark 4"}, 214)
+t = example_talk
+build("talk", t.SENDER, t.COLOUR, t.TALK, t.EMAILS, t.POSTS, t.QUOTES, set(), 186)
