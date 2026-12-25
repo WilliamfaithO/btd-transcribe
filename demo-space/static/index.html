@@ -104,6 +104,16 @@
     <div id="view" tabindex="-1"></div>
   </section>
 </main>
+<dialog id="card" aria-labelledby="cardTitle">
+  <h2 id="cardTitle">Quote image</h2>
+  <canvas id="canvas" role="img"></canvas>
+  <div class="pair">
+    <label>Shape
+      <select id="shape"><option value="1350">Portrait, for feeds</option><option value="1080">Square</option><option value="1920">Story</option></select></label>
+    <label>Colour<input type="color" id="cardColour"></label>
+  </div>
+  <div class="row"><button type="button" class="primary" id="saveCard">Download image</button><button type="button" class="plain" id="closeCard">Close</button></div>
+</dialog>
 <footer>
   <p>Made by BarTime Debrief. Recordings are deleted from the server once your week is written. The transcript stays in its memory for up to 36 hours so you can finish or rewrite emails. Read every email before you send it.</p>
 </footer>

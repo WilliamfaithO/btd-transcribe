@@ -293,7 +293,7 @@ async function copy(button, text, html) {
 }
 function button(text, onclick, className = "plain") { return el("button", { type: "button", className, textContent: text, onclick }); }
 function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/html" }));
+  const url = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: "text/html" }));
   el("a", { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -377,10 +377,25 @@ function editView(piece) {
   return form;
 }
 
+// Counts the way X does: links are 23, and emoji and some symbols are 2.
+function xLength(text) {
+  const links = text.match(/https?:\/\/\S+/g) || [], rest = text.replace(/https?:\/\/\S+/g, "");
+  return links.length * 23 + [...rest].reduce((n, c) => {
+    const p = c.codePointAt(0);
+    return n + (p <= 4351 || (p >= 8192 && p <= 8205) || (p >= 8208 && p <= 8223) || (p >= 8242 && p <= 8247) ? 1 : 2);
+  }, 0);
+}
+function threadParts(post) {
+  return [el("ol", { className: "thread" }, ...post.parts.map((part, n) => el("li", {},
+    el("p", { textContent: part }),
+    el("div", { className: "row" }, el("span", { className: "fine", textContent: `Post ${n + 1} of ${post.parts.length}, ${xLength(part)} of 280 characters` }),
+      Object.assign(button("Copy", (e) => copy(e.currentTarget, part)), { ariaLabel: `Copy post ${n + 1}` }))))),
+    button("Copy whole thread", (e) => copy(e.currentTarget, post.text))];
+}
 function socialView() {
   const piece = kit.pieces.social;
   return el("div", {}, checks(piece), el("div", { className: "cards" }, ...piece.posts.map((post) =>
-    el("article", { className: "post" }, el("h3", { textContent: post.name }), el("p", { textContent: post.text }), button("Copy", (e) => copy(e.currentTarget, post.text))))));
+    el("article", { className: "post" }, el("h3", { textContent: post.name }), ...(post.parts ? threadParts(post) : [el("p", { textContent: post.text }), button("Copy", (e) => copy(e.currentTarget, post.text))])))));
 }
 let stopAt = null;
 function play(start, end) {
@@ -396,8 +411,76 @@ function quotesView() {
   return el("div", { className: "cards" }, ...kit.brief.quotes.map((q) => el("article", { className: "quote" },
     el("blockquote", { textContent: `“${q.text}”` }),
     el("div", { className: "fine", textContent: `${clock(q.start)} to ${clock(q.end)}. ${q.why}` }),
-    el("div", { className: "row" }, audioUrl ? button("Play", () => play(q.start, q.end)) : null, button("Copy", (e) => copy(e.currentTarget, q.text))))));
+    el("div", { className: "row" }, audioUrl ? button("Play", () => play(q.start, q.end)) : null, button("Copy", (e) => copy(e.currentTarget, q.text)), button("Make image", () => openCard(q))))));
 }
+
+// --- quote images, drawn on this device ---
+let cardQuote = null;
+const light = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+function wrap(ctx, text, width) {
+  const lines = [""];
+  for (const word of text.split(/\s+/)) {
+    const joined = lines.at(-1) ? `${lines.at(-1)} ${word}` : word;
+    if (!lines.at(-1) || ctx.measureText(joined).width <= width) lines[lines.length - 1] = joined;
+    else lines.push(word);
+  }
+  return lines;
+}
+async function drawCard() {
+  await Promise.all([document.fonts.load("80px Caprasimo"), document.fonts.load("600 38px Figtree")]);
+  const canvas = $("canvas"), ctx = canvas.getContext("2d"), width = 1080, height = Number($("shape").value), side = 90;
+  // Stories keep the top and bottom clear for the app's own buttons.
+  const top = height === 1920 ? 270 : side, bottom = height - (height === 1920 ? 340 : side);
+  canvas.width = width;
+  canvas.height = height;
+  const back = $("cardColour").value, ink = contrast(back, "#ffffff") >= contrast(back, "#1a2a42") ? "#ffffff" : "#1a2a42";
+  const glow = contrast(back, "#f0a04b") >= 3 ? "#f0a04b" : ink;
+  ctx.fillStyle = back;
+  ctx.fillRect(0, 0, width, height);
+  const text = `“${cardQuote.text}”`, waveTop = bottom - 250, room = waveTop - 60 - top;
+  let size = 132, lines;
+  do {
+    size -= 4;
+    ctx.font = `${size}px Caprasimo, Georgia, serif`;
+    lines = wrap(ctx, text, width - side * 2);
+  } while (size > 28 && (lines.length * size * 1.14 > room || lines.some((l) => ctx.measureText(l).width > width - side * 2)));
+  ctx.fillStyle = ink;
+  ctx.textBaseline = "top";
+  lines.forEach((line, n) => ctx.fillText(line, side, top + n * size * 1.14));
+  const levels = kit.levels?.length ? kit.levels : null, bars = 90, step = (width - side * 2) / bars;
+  for (let n = 0; n < bars; n++) {
+    const from = kit.seconds * n / bars, to = kit.seconds * (n + 1) / bars, on = cardQuote.start < to && cardQuote.end > from;
+    const tall = Math.max(6, (levels ? levels[Math.floor(n * levels.length / bars)] : 40) * 1.4);
+    ctx.globalAlpha = on ? 1 : 0.32;
+    ctx.fillStyle = on ? glow : ink;
+    ctx.beginPath();
+    ctx.roundRect(side + n * step, waveTop + 70 - tall / 2, step * 0.62, tall, step * 0.3);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = ink;
+  ctx.font = "600 38px Figtree, sans-serif";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(kit.sender || "", side, bottom, width - side * 2);
+  canvas.setAttribute("aria-label", `${text} ${kit.sender || ""}`);
+}
+function openCard(quote) {
+  cardQuote = quote;
+  $("cardColour").value = /^#[0-9a-f]{6}$/i.test(kit.colour) ? kit.colour : "#1a2a42";
+  $("card").showModal();
+  drawCard();
+}
+$("shape").addEventListener("change", drawCard);
+$("cardColour").addEventListener("input", drawCard);
+$("closeCard").addEventListener("click", () => $("card").close());
+$("saveCard").addEventListener("click", () => $("canvas").toBlob((blob) => {
+  const words = cardQuote.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").split("-").filter(Boolean).slice(0, 5).join("-");
+  download(`${words || "quote"}.png`, blob);
+}, "image/png"));
 function transcriptView() {
   const fixes = kit.fixes?.length ? el("p", { className: "fine", textContent: "Spelling corrected from your list: " + kit.fixes.map((f) => `${f.from} to ${f.to}`).join(", ") + "." }) : null;
   return el("div", {}, fixes, ...kit.paragraphs.map((p) => el("div", { className: "para" },

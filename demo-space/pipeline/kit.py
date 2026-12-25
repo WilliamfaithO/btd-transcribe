@@ -17,6 +17,7 @@ from pathlib import Path
 from . import bible, email_html, speech
 from .config import Settings, UserError
 from .llm import Gateway, Meter
+from .thread import fit_thread
 from .transcript import Transcript, quoted_passages
 
 log = logging.getLogger("btd.kit")
@@ -293,7 +294,8 @@ class KitMaker:
             self.s.prompt("social"), "posts", POSTS, context, brief, transcript, meter
         )
         posts = [{"name": SOCIAL[k], "text": draft[k]} for k in SOCIAL]
-        posts.append({"name": "Thread", "text": "\n\n".join(draft["thread"])})
+        parts = fit_thread(draft["thread"])
+        posts.append({"name": "Thread for X", "text": "\n\n".join(parts), "parts": parts})
         refs = {r["reference"] for t in _strings(draft) for r in bible.find_references(t)}
         return {"id": "social", "kind": "social", "label": "Social posts", "posts": posts,
                 "problems": problems, "references": sorted(refs)}

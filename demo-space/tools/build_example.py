@@ -13,6 +13,7 @@ import example_talk
 
 from pipeline import email_html
 from pipeline.kit import DAYS, code_problems, moments
+from pipeline.thread import fit_thread
 from pipeline.transcript import Transcript, align
 
 SENDER, COLOUR = "Harbour Street Church", "#1b5e6b"
@@ -125,6 +126,9 @@ def build(name, sender, colour, talk, emails, posts, quotes, cited, seconds):
     posts = [{"name": n, "text": t} for n, t in posts]
     if problems := code_problems({"posts": posts}, transcript, cited):
         raise SystemExit(f"{name} posts: {problems}")
+    for post in posts:
+        if post["name"] == "Thread":
+            post.update(name="Thread for X", parts=fit_thread(post["text"].split("\n\n")))
     pieces["social"] = {"id": "social", "kind": "social", "label": "Social posts", "posts": posts, "problems": [], "references": []}
     found = []
     for text, why in quotes:
