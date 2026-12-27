@@ -1,6 +1,6 @@
 """Turns a saved live run into a finished week for the page.
 
-    python tools/example_from_run.py ../evals/results/run.json talk "BarTime Debrief" "#741d2a"
+    python tools/example_from_run.py ../evals/results/run.json talk "BarTime Debrief" "#741d2a" "Seun Runsewe at BarTime Debrief, a real recording"
 
 Writes a private draft next to the run. Add --approved to put it on the public page, only after
 the owner and the speaker have said yes, because the page shows the whole transcript.
@@ -43,7 +43,8 @@ def week(events: list[dict], name: str, sender: str, colour: str) -> dict:
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if a != "--approved"]
     run, slot, sender, colour = Path(args[0]), args[1], args[2], args[3]
-    made = week(json.loads(run.read_text(encoding="utf-8")), f"{sender}, a real recording", sender, colour)
+    label = args[4] if len(args) > 4 else f"{sender}, a real recording"
+    made = week(json.loads(run.read_text(encoding="utf-8")), label, sender, colour)
     static = Path(__file__).resolve().parent.parent / "static"
     out = (static if "--approved" in sys.argv else run.parent) / f"example-{slot}.json"
     out.write_text(json.dumps(made, ensure_ascii=False), encoding="utf-8")
