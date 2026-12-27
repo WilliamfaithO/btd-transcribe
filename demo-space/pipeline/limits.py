@@ -23,12 +23,14 @@ class Limits:
         self.path = Path(settings.data_dir) / "usage.json"
         self._lock = threading.Lock()
 
+    def is_team(self, code: str) -> bool:
+        """One of the owner's own access codes, set as a secret rather than sold."""
+        return any([hmac.compare_digest(code.strip().encode(), c.encode()) for c in self.s.access_codes])
+
     def is_pilot(self, code: str) -> bool:
-        code = (code or "").strip()
-        if not code:
+        if not (code or "").strip():
             return False
-        matches = [hmac.compare_digest(code.encode(), c.encode()) for c in self.s.access_codes]
-        if not any(matches):
+        if not self.is_team(code):
             raise UserError("That access code isn't right. Check it, or clear it to try a short clip.")
         return True
 

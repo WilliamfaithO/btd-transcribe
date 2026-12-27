@@ -136,6 +136,7 @@ def build(name, sender, colour, talk, emails, posts, quotes, cited, seconds):
         found.append({"text": text, "why": why, "start": round(start, 1), "end": round(end, 1)})
     week = {
         "example": True, "done": True, "pilot": True, "failed": {}, "approved": {}, "expected": [], "fixes": [],
+        "label": f"{sender}, an invented example",
         "sender": sender, "colour": colour, "pieces": pieces, "brief": {"quotes": found},
         "seconds": seconds, "levels": drawn(seconds, transcript, name),
         "paragraphs": [{"t": round(transcript.when(p[:60].rsplit(" ", 1)[0])[0], 1), "text": p} for p in talk.split("\n")],

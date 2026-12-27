@@ -2,15 +2,17 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 for name in ("AI_GATEWAY_API_KEY", "OPENROUTER_API_KEY", "ACCESS_CODES"):
     os.environ.pop(name, None)
-os.environ.update(SHOWCASE="true", CONTACT_URL="https://example.com/form", DATA_DIR=tempfile.mkdtemp())
+os.environ.update(SHOWCASE="true", CONTACT_URL="https://example.com/form", CONTACT_FIELD="entry.42", DATA_DIR=tempfile.mkdtemp())
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx
@@ -43,7 +45,13 @@ with sync_playwright() as p:
     page.wait_for_selector("iframe")
     page.wait_for_timeout(700)
     check("opens on a finished week with no error", page.locator(".pane.lit").count() == 6 and not page.is_visible("#error"))
-    check("sample request leads to the form", page.get_attribute("#contact", "href") == "https://example.com/form" and page.is_visible("#contact"))
+    links = page.eval_on_selector_all("[data-offer]", "all => all.map(a => [a.dataset.offer, a.href, a.checkVisibility()])")
+    right = all(seen and parse_qs(urlparse(href).query).get("entry.42") == [offer] for offer, href, seen in links)
+    check(f"every offer opens the form with the right choice ({len({o for o, _, _ in links})} offers)", right and len(links) == 6 and len({o for o, _, _ in links}) == 4)
+    prices = page.inner_text("#offers")
+    check("prices are shown", all(x in prices for x in ("₦10,000", "$10", "₦25,000", "$25", "₦99,000", "$99")))
+    body = re.sub(r"access codes?", "", page.inner_text("body"), flags=re.I)
+    check("customers only ever read 'access code'", not re.search(r"\bcodes?\b", body, re.I))
     check("making a week waits for an access code", (page.is_disabled("#go") and "access code" in page.inner_text("#limits")) or "switched on" in page.inner_text("#limits"))
     page.screenshot(path=out / "7-showcase.png", full_page=True)
     page.click("[data-tab=social]")

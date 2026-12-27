@@ -23,11 +23,20 @@ Turns a talk, podcast, video or sermon into a recap email, five weekday emails, 
 |---|---|---|
 | `AI_GATEWAY_API_KEY` | Yes | Writing and checking |
 | `OPENROUTER_API_KEY` | Yes | Speech to text |
-| `ACCESS_CODES` | For pilots | Comma separated codes that unlock full recordings and the whole week |
+| `ACCESS_CODES` | For you | Comma separated access codes for the owner's own use, 12 or more characters each |
+| `OWNER_CODE` | To sell | Password, 20 or more characters, for the page at `/access-codes` that makes access codes for customers |
 
 Set `ENGINE` to `gpu` to run open models on the free shared GPU. No keys are needed and nothing is billed.
 Set `SHOWCASE` to `true` so visitors only see the examples, and making a week needs an access code.
-`CONTACT_URL` is where that button leads: an `https://` form or a `mailto:` link.
+`CONTACT_URL` is where the offers lead: an `https://` form or a `mailto:` link.
+`CONTACT_FIELD` is the Google Forms question to fill in with the chosen offer, such as `entry.123456`.
+
+## Access codes for customers
+
+Each one covers a number of recordings until a date. A recording counts once its week is planned, and is given
+back if anything fails before that. Rewrites and finishing a week are free. Only hashes are stored, in
+`/data/access-codes.json`, so a private storage bucket must be attached at `/data`. Without it the page refuses to
+make any, because they would be lost at the next restart.
 
 Optional variables: `PUBLIC_SPEECH` (`api` or `zerogpu`), `PUBLIC_MAX_MINUTES`, `PUBLIC_DAILY_KITS`,
 `VISITOR_DAILY_KITS`, `PILOT_MAX_MINUTES`, `PILOT_DAILY_KITS`, `WRITER_MODEL`, `CHECKER_MODEL`.

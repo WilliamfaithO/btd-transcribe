@@ -30,21 +30,53 @@ for (const id of FIELDS) if (saved[id]) $(id).value = saved[id];
 const profile = () => Object.fromEntries(FIELDS.map((id) => [id, $(id).value]));
 $("voice").addEventListener("change", () => store.set(PROFILE, profile()));
 
+// What is left on a customer's access code. Null for the owner's own, or one we don't know.
+let pass = null, asking = 0;
+const blocked = () => Boolean(pass && (pass.off || pass.expired || !pass.left));
+async function checkCode() {
+  const code = $("code").value.trim(), mark = ++asking;
+  let found = null;
+  if (code.length >= 12) {
+    try { found = await (await fetch("/access", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json(); }
+    catch { /* The server checks again when the recording is sent. */ }
+  }
+  if (mark !== asking) return;
+  pass = found && "left" in found ? found : null;
+  showLimits();
+  pick(file);
+}
+function passText() {
+  if (pass.off) return "This access code has been turned off.";
+  if (pass.expired) return "This access code has expired.";
+  if (!pass.left) return "This access code has no recordings left.";
+  const day = new Date(pass.expires + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  return `This access code has ${pass.left} recording${pass.left === 1 ? "" : "s"} left, of up to ${limits.pilot_minutes} minutes${pass.left === 1 ? "" : " each"}. Use ${pass.left === 1 ? "it" : "them"} by ${day}.`;
+}
 function showLimits() {
   if (!limits) return;
+  if (!limits.ready) { $("limits").textContent = "Writing isn’t switched on yet. The finished weeks below still work."; return; }
   const coded = $("code").value.trim();
-  $("limits").textContent = coded ? `Recordings up to ${limits.pilot_minutes} minutes, with the full week.`
-    : limits.showcase ? "Making your own needs an access code while we’re testing."
-    : `Without a code: up to ${limits.public_minutes} minutes, with the recap and Monday’s email.`;
+  $("limits").textContent = pass ? passText() : coded ? `Recordings up to ${limits.pilot_minutes} minutes, with the full week.`
+    : limits.showcase ? "Making your own needs an access code."
+    : `Without an access code: up to ${limits.public_minutes} minutes, with the recap and Monday’s email.`;
 }
-$("code").addEventListener("input", () => { showLimits(); pick(file); });
+let typing;
+$("code").addEventListener("input", () => { pass = null; asking++; showLimits(); pick(file); clearTimeout(typing); typing = setTimeout(checkCode, 400); });
 $("kind").addEventListener("change", () => store.set(PROFILE, profile()));
 fetch("/config.json").then((r) => r.json()).then((c) => {
   limits = c;
-  if (c.contact) { $("contact").href = c.contact; $("contact").hidden = false; }
+  if (c.contact) {
+    for (const link of document.querySelectorAll("[data-offer]")) {
+      const to = new URL(c.contact);
+      if (c.contact_field) { to.searchParams.set("usp", "pp_url"); to.searchParams.set(c.contact_field, link.dataset.offer); }
+      link.href = to;
+      link.hidden = false;
+    }
+    $("offers").hidden = false;
+  }
   showLimits();
-  if (!c.ready) $("limits").textContent = "Writing isn’t switched on yet. The finished weeks below still work.";
   pick(file);
+  checkCode();
 }).catch(() => fail("We couldn’t reach the server. Check your connection and reload."));
 
 // --- choosing a file ---
@@ -53,7 +85,7 @@ function pick(chosen) {
   $("fileName").textContent = file ? file.name : "Choose a recording";
   $("fileHint").textContent = file ? "Choose a different file" : "Audio or video, or drop it here";
   $("drop").classList.toggle("has", Boolean(file));
-  $("go").disabled = !file || busy || !limits?.ready || (limits.showcase && !$("code").value.trim());
+  $("go").disabled = !file || busy || !limits?.ready || (limits.showcase && !$("code").value.trim()) || blocked();
 }
 $("file").addEventListener("change", (e) => { if (e.target.files[0]) { fail(""); pick(e.target.files[0]); } });
 for (const type of ["dragenter", "dragover"]) $("drop").addEventListener(type, (e) => { e.preventDefault(); $("drop").classList.add("over"); });
@@ -210,6 +242,7 @@ $("form").addEventListener("submit", async (e) => {
   } finally {
     busy = false;
     pick(file);
+    checkCode();
     paint();
     if (current) open(current); else if (!kit) example("talk");
   }
@@ -225,7 +258,7 @@ function paint() {
   $("result").hidden = !has;
   $("again").hidden = !mine() || busy;
   $("examples").hidden = busy || mine();
-  $("title").textContent = kit?.example ? `${kit.sender}, an invented example` : kit?.brief?.title || (kit ? "Your recording" : "");
+  $("title").textContent = kit?.example ? kit.label : kit?.brief?.title || (kit ? "Your recording" : "");
   for (const b of $("examples").children) b.setAttribute("aria-pressed", String(kit?.example && kit.name === b.dataset.example));
   for (const pane of $("window").children) {
     const id = pane.dataset.id, piece = kit?.pieces[id], failed = kit?.failed[id];

@@ -15,7 +15,7 @@
   <a class="brand" href="/">BTD Transcribe</a>
   <nav>
     <button type="button" class="link" id="again" hidden>Start a new week</button>
-    <a class="link" id="contact" target="_blank" rel="noopener" hidden>Ask for a sample week</a>
+    <a class="link" id="contact" data-offer="Make it yourself with an access code" target="_blank" rel="noopener" hidden>Get an access code</a>
   </nav>
 </header>
 <main id="main">
@@ -37,7 +37,8 @@
             <option value="talk">Talk or event</option><option value="podcast">Podcast or show</option><option value="video">Video</option>
             <option value="sermon">Sermon</option><option value="class">Class or workshop</option>
           </select></label>
-        <label>Access code<input id="code" type="password" autocomplete="off" maxlength="200"></label>
+        <div><label>Access code<input id="code" type="password" autocomplete="off" maxlength="200"></label>
+          <a class="get" data-offer="Make it yourself with an access code" target="_blank" rel="noopener" hidden>Get an access code</a></div>
       </div>
       <details id="voice">
         <summary>Make it sound like you</summary>
@@ -102,6 +103,34 @@
     </nav>
     <audio id="player" controls preload="metadata" hidden></audio>
     <div id="view" tabindex="-1"></div>
+  </section>
+
+  <section class="inner offers" id="offers" aria-labelledby="offersTitle" hidden>
+    <h2 id="offersTitle">Ways to use it</h2>
+    <p>You pay for a recording, not for time. One recording of up to 60 minutes becomes a full week: six emails, social posts, quotes and quote images. It is all yours to keep and use again.</p>
+    <ul>
+      <li>
+        <div><h3>Make it yourself</h3><p>Get an access code, add your recording here and watch your week being written.</p></div>
+        <p class="price"><b>₦10,000</b> or $10 a recording</p>
+        <a class="plain" data-offer="Make it yourself with an access code" target="_blank" rel="noopener">Get an access code</a>
+      </li>
+      <li>
+        <div><h3>Made for you</h3><p>Send the recording and we do the rest. Every piece is checked and edited by a person who used to write these by hand for churches.</p></div>
+        <p class="price"><b>₦25,000</b> or $25 a recording</p>
+        <a class="plain" data-offer="Made for you, one recording" target="_blank" rel="noopener">Have one made</a>
+      </li>
+      <li>
+        <div><h3>Made for you, every week</h3><p>Up to five recordings in 31 days, checked and edited the same way.</p></div>
+        <p class="price"><b>₦99,000</b> or $99 a month</p>
+        <a class="plain" data-offer="Made for you, monthly" target="_blank" rel="noopener">Start a month</a>
+      </li>
+      <li>
+        <div><h3>Something else?</h3><p>Tell us what you need on a call. Our people and our tools can work on it together.</p></div>
+        <p class="price">Agreed on the call</p>
+        <a class="plain" data-offer="Contact us: talk about what I need" target="_blank" rel="noopener">Contact us</a>
+      </li>
+    </ul>
+    <p class="fine">You pay after we reply, by Paystack or Nigerian bank transfer. If we can’t deliver a recording, we refund it.</p>
   </section>
 </main>
 <dialog id="card" aria-labelledby="cardTitle">

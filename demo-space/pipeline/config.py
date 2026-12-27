@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +35,33 @@ def _showcase() -> bool:
     return _env("SHOWCASE", "").lower() in {"1", "true", "yes"}
 
 
+def _owner() -> str:
+    """The password for the page that makes access codes. Too short to be safe means off."""
+    password = _env("OWNER_CODE", "")
+    if password and len(password) < 20:
+        log.warning("OWNER_CODE ignored: it needs 20 or more characters")
+        return ""
+    return password
+
+
+def _data_dir() -> Path:
+    return Path(_env("DATA_DIR", "/data" if os.path.isdir("/data") else str(ROOT / "data")))
+
+
+def _durable() -> bool:
+    """On Hugging Face only the attached storage at /data survives a restart."""
+    if not os.getenv("SPACE_ID"):
+        return True
+    attached = _data_dir() == Path("/data") and os.path.ismount("/data")
+    log.info("permanent storage attached: %s", attached)
+    return attached
+
+
+def _contact_field() -> str:
+    name = _env("CONTACT_FIELD", "")
+    return name if re.fullmatch(r"entry\.\d+", name) else ""
+
+
 def _contact() -> str:
     url = _env("CONTACT_URL", "")
     return url if url.startswith(("https://", "mailto:")) else ""
@@ -57,12 +85,15 @@ class Settings:
         default_factory=lambda: _codes(_env("ACCESS_CODES", "")),
         repr=False,
     )
+    owner_code: str = field(default_factory=_owner, repr=False)
     # Visitors see the examples and the contact button. Making a week needs an access code.
     showcase: bool = field(default_factory=_showcase)
     # "api" uses paid services. "gpu" runs open models on Hugging Face's free shared GPU.
     engine: str = field(default_factory=lambda: _env("ENGINE", "api"))
-    # Where the "Ask for a sample" button leads: a form or a mailto link. Hidden when empty.
+    # Where every offer leads: a form or a mailto link. The buttons are hidden when empty.
     contact_url: str = field(default_factory=_contact)
+    # The Google Forms question that asks which offer someone wants, so a button can fill it in.
+    contact_field: str = field(default_factory=_contact_field)
     writer: str = field(default_factory=lambda: _env("WRITER_MODEL", "anthropic/claude-opus-5.6"))
     checker: str = field(default_factory=lambda: _env("CHECKER_MODEL", "anthropic/claude-haiku-5.5"))
     speech: str = field(default_factory=lambda: _env("SPEECH_MODEL", "cohere/transcribe-2"))
@@ -76,11 +107,8 @@ class Settings:
     public_daily: int = field(default_factory=lambda: int(_env("PUBLIC_DAILY_KITS", "15")))
     visitor_daily: int = field(default_factory=lambda: int(_env("VISITOR_DAILY_KITS", "2")))
     pilot_daily: int = field(default_factory=lambda: int(_env("PILOT_DAILY_KITS", "20")))
-    data_dir: Path = field(
-        default_factory=lambda: Path(
-            _env("DATA_DIR", "/data" if os.path.isdir("/data") else str(ROOT / "data"))
-        )
-    )
+    data_dir: Path = field(default_factory=_data_dir)
+    durable: bool = field(default_factory=_durable)
     prompts: Path = field(default_factory=_prompts_dir)
 
     def prompt(self, name: str) -> str:

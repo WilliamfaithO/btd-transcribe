@@ -14,4 +14,4 @@ One recording in, a checked week of emails out.
     py -m uv pip install --python .venv/Scripts/python.exe -r requirements-dev.txt
     py -m uv run --no-project --env-file ../.env --python .venv/Scripts/python.exe app.py
 
-Tests: `python -m pytest` and `python tests/browser_check.py <folder for screenshots>` (uses Edge). Neither costs money.
+Tests: `python -m pytest`, then `python tests/browser_check.py <folder for screenshots>`, `tests/showcase_check.py` and `tests/codes_check.py` the same way (they use Edge). None cost money.

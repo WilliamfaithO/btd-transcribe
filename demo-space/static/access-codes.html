@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Access codes: BTD Transcribe</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="/">BTD Transcribe</a></header>
+<main class="inner owner">
+  <h1>Access codes</h1>
+  <p class="error" id="error" role="alert" hidden></p>
+  <form id="login" class="panel">
+    <label>Owner password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Open</button>
+  </form>
+  <div id="desk" hidden>
+    <div class="desk">
+      <form id="make" class="panel">
+        <h2>Make an access code</h2>
+        <label>Who is it for?<input id="name" maxlength="80" required placeholder="A name you’ll recognise"></label>
+        <div class="pair">
+          <label>Recordings<input id="recordings" type="number" min="1" max="100" value="1" required></label>
+          <label>Last day to use it<input id="expires" type="date" required></label>
+        </div>
+        <button type="submit" class="primary">Make access code</button>
+      </form>
+      <section id="made" class="made" aria-live="polite" hidden>
+        <h2>Send this now</h2>
+        <p>The access code is shown only once. If it gets lost, turn it off and make another.</p>
+        <textarea id="message" rows="19" readonly aria-label="Message to send"></textarea>
+        <button type="button" class="primary" id="copy">Copy message</button>
+      </section>
+    </div>
+    <h2 class="gap">Your customers</h2>
+    <p class="fine" id="none" hidden>No access codes yet. The first one you make will be listed here.</p>
+    <ul class="codes" id="list"></ul>
+  </div>
+</main>
+<script type="module" src="/static/access-codes.js"></script>
+</body>
+</html>
