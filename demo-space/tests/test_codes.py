@@ -198,3 +198,10 @@ def test_damaged_storage_does_not_lock_out_the_owner(web, tone, tmp_path_factory
     assert "try again later" in make(tone, tmp_path_factory, "btd-aaaaa-bbbbb-ccccc-ddddd")[-1]["message"]
     assert web.post("/access", json={"code": "btd-aaaaa"}).json() == {}
     assert web.get("/owner/codes", headers=sign_in()).status_code == 503
+
+
+def test_browsers_check_for_updates_before_reusing_saved_files(web):
+    for path in ("/static/app.js", "/static/example-talk.json", "/static/style.css"):
+        first = web.get(path)
+        assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+        assert web.get(path, headers={"If-None-Match": first.headers["etag"]}).status_code == 304

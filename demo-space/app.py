@@ -255,7 +255,16 @@ def home() -> FileResponse:
     return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+class FreshFiles(StaticFiles):
+    """Browsers ask whether a file changed before reusing it, so nobody sees an old example after an update."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", FreshFiles(directory=HERE / "static"), name="static")
 
 def sweep(folder: Path, max_age: float = 3 * 3600) -> int:
     """Delete uploads that were never turned into a week, such as when someone closes the page."""

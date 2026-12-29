@@ -523,7 +523,7 @@ function transcriptView() {
 // --- examples, new week, and picking up where you left off ---
 async function example(name) {
   try {
-    const response = await fetch(`/static/example-${name}.json`);
+    const response = await fetch(`/static/example-${name}.json`, { cache: "no-cache" });
     if (!response.ok) throw new Error();
     const loaded = await response.json();
     if (busy || mine()) return;
